@@ -1,9 +1,7 @@
 {
   "common": {
     "enabled": "当前已开启",
-    "disabled": "当前已关闭",
-    "copy": "复制",
-    "copied": "已复制"
+    "disabled": "当前已关闭"
   },
   "shell": {
     "ariaLabel": "Cober Windows 状态中心"
@@ -43,9 +41,9 @@
       "eyebrow": "专注"
     },
     "notification": {
-     "label": "通知",
-     "description": "展示前台应用最近一条通知。",
-     "eyebrow": "通知"
+      "label": "通知",
+      "description": "展示前台应用最近一条通知。",
+      "eyebrow": "通知"
     },
     "developer": {
       "label": "开发者",
@@ -59,7 +57,8 @@
     "memory": "内存",
     "download": "下载",
     "upload": "上传",
-    "usageRate": "{{label}} 使用率 {{value}}%"
+    "usageRate": "{{label}} 使用率 {{value}}%",
+    "usageUnavailable": "{{label}} 使用率不可用"
   },
   "states": {
     "resident": {
@@ -95,11 +94,11 @@
       "detail": "剩余 12 分钟"
     },
     "notification": {
-     "title": "新消息",
-     "subtitle": "通知",
-     "app": "Cober",
-     "sender": "Mock Provider",
-     "message": "npm run qa 已通过"
+      "title": "新消息",
+      "subtitle": "通知",
+      "app": "Cober",
+      "sender": "Mock Provider",
+      "message": "npm run qa 已通过"
     },
     "developer": {
       "title": "开发者环境",
@@ -117,7 +116,8 @@
     "sections": {
       "windowBehavior": "窗口行为",
       "statusTemplates": "状态模板",
-      "quickActions": "快捷控制"
+      "quickActions": "快捷控制",
+      "diagnostics": "问题诊断"
     },
     "toggles": {
       "alwaysFloat": {
@@ -140,9 +140,7 @@
       },
       "autostart": {
         "title": "开机自启",
-        "description": "系统启动时自动运行状态中心。",
-        "activeLabel": "已启用",
-        "inactiveLabel": "未启用"
+        "description": "系统启动时自动运行状态中心。"
       }
     },
     "actions": {
@@ -166,6 +164,21 @@
       "stopped": "Stopped",
       "attentionTitle": "需要关注",
       "showAll": "显示全部 Provider"
+    },
+    "diagnostics": {
+      "title": "隐私安全诊断",
+      "description": "报告问题时可分享这些有限事实，不会包含隐私数据。",
+      "appVersion": "应用版本",
+      "platform": "平台",
+      "runtime": "运行时",
+      "generatedAt": "生成时间",
+      "providers": "Provider 观测",
+      "lastError": "最后异常代码",
+      "lastChecked": "最后检查",
+      "separator": " · ",
+      "none": "无",
+      "unknown": "未知",
+      "noProviders": "未注册 Provider"
     }
   },
   "aggregation": {
@@ -182,6 +195,8 @@
     "focusMode": "专注模式",
     "systemStatus": "系统状态",
     "focusModeEnabled": "已启用专注模式",
+    "focusSessionEnded": "专注会话已结束",
+    "focusSessionEndedDetail": "该会话已不再活动",
     "doNotDisturb": "请不打扰",
     "profileModeEnabled": "{{profile}} 模式已启用",
     "focusAssistEnabled": "专注助手已启用"
@@ -197,10 +212,10 @@
     "mock": "模拟"
   },
   "media": {
+    "progressUnknown": "媒体播放进度不可用",
     "previous": "上一首",
     "play": "播放",
     "pause": "暂停",
-    "playPause": "播放/暂停",
     "next": "下一首",
     "positionLabel": "播放进度",
     "unavailable": {
@@ -209,7 +224,6 @@
     "controlFailed": "无法控制播放"
   },
   "clipboard": {
-    "copyToClipboard": "复制到剪贴板",
     "openInBrowser": "打开浏览器",
     "openFailed": "无法打开链接"
   },
@@ -221,7 +235,8 @@
     "pause": "暂停下载",
     "resume": "继续下载",
     "cancel": "取消下载",
-    "controlFailed": "下载控制失败"
+    "controlFailed": "下载控制失败",
+    "progressUnknown": "下载进度不可用"
   },
   "update": {
     "installNow": "立即安装",
@@ -234,13 +249,6 @@
   "notFound": {
     "title": "Cober 页面未找到",
     "openDesktop": "打开 /desktop"
-  },
-  "git": {
-    "branch": "分支",
-    "modified": "{count} 个文件已修改",
-    "noRepo": "非 Git 仓库",
-    "noGitCli": "未找到 git 命令行",
-    "unavailable": "Git 状态不可用"
   },
   "developer": {
     "eyebrow": "开发者",

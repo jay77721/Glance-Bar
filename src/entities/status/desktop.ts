@@ -1,5 +1,12 @@
 import type { SystemPerformanceMetric, SystemPerformanceSourceStatus } from "./performance";
-import type { HubEvent, HubStoreState } from "./types";
+import type {
+  DownloadObservationCode,
+  DownloadObservationStatus,
+  DownloadProgressAccuracy,
+  HubEvent,
+  HubStoreState,
+  ProgressAccuracy,
+} from "./types";
 
 export type DesktopStatusKind =
   | "resident"
@@ -16,11 +23,7 @@ export type DesktopGuestStatusKind = Exclude<DesktopStatusKind, "resident">;
 type DesktopStatusSource = "default" | "mock" | "system";
 
 export type GuestProviderSourceQuality =
-  | "native"
-  | "app-owned"
-  | "fixture"
-  | "mock"
-  | "unavailable";
+  "native" | "app-owned" | "fixture" | "mock" | "unavailable";
 
 export type GuestProviderDiagnosticCode =
   | "available"
@@ -69,6 +72,7 @@ export type DesktopResidentState = DesktopStatusBaseState & {
 export type DesktopMediaState = DesktopStatusBaseState & {
   kind: "media";
   progress: number;
+  progressAccuracy?: ProgressAccuracy;
   artist: string;
   timeLabel: string;
   accent: DesktopStatusAccentTone;
@@ -80,6 +84,10 @@ export type DesktopMediaState = DesktopStatusBaseState & {
 export type DesktopDownloadState = DesktopStatusBaseState & {
   kind: "download";
   progress: number;
+  progressAccuracy?: DownloadProgressAccuracy;
+  status?: DownloadObservationStatus;
+  controllable?: boolean;
+  observationCode?: DownloadObservationCode;
   detail: string;
   accent: DesktopStatusAccentTone;
 };
@@ -100,9 +108,12 @@ export type DesktopClipboardState = DesktopStatusBaseState & {
 
 export type DesktopFocusState = DesktopStatusBaseState & {
   kind: "focus";
+  active?: boolean;
   sessionLabel: string;
   detail: string;
   accent: DesktopStatusAccentTone;
+  controllable?: boolean;
+  observationCode?: "available" | "unsupported" | "permission-denied" | "error";
 };
 
 export type DesktopNotificationState = DesktopStatusBaseState & {
@@ -153,7 +164,9 @@ export type DesktopStatusResolverInput = {
   previousChangedAt?: number;
   preferredUntil?: number;
   activatedAtByKind?: Partial<Record<DesktopStatusKind, number>>;
-  attentionByKind?: Partial<Record<DesktopStatusKind, "new" | "near-complete" | "completion" | "urgent">>;
+  attentionByKind?: Partial<
+    Record<DesktopStatusKind, "new" | "near-complete" | "completion" | "urgent">
+  >;
   sourceHealthByKind?: GuestProviderSourceHealthMap;
   userInteractedAt?: number;
   lastGuestKind?: DesktopStatusKind;
@@ -184,10 +197,35 @@ export type DesktopStatusAggregationResult = {
   activeKinds: DesktopStatusKind[];
   availableKinds?: DesktopStatusKind[];
   states?: Partial<DesktopStatusStateMap>;
-  attentionByKind?: Partial<Record<DesktopStatusKind, "new" | "near-complete" | "completion" | "urgent">>;
+  attentionByKind?: Partial<
+    Record<DesktopStatusKind, "new" | "near-complete" | "completion" | "urgent">
+  >;
 };
 
-export type DesktopStatusPreferences = Record<"alwaysFloat" | "avoidFullscreen" | "lockPosition", boolean>;
+export type DesktopStatusWindowPosition = {
+  x: number;
+  y: number;
+  workAreaX: number;
+  workAreaY: number;
+  workAreaWidth: number;
+  workAreaHeight: number;
+  scaleFactorMilli: number;
+};
+
+/**
+ * In-app language selection persisted in the desktop preferences. Mirrors the
+ * Rust `AppLanguage` enum (`src-tauri/src/types.rs`): only these two values
+ * cross the boundary; anything else is dropped by the runtime guards.
+ */
+export type DesktopStatusLanguage = "en" | "zh-CN";
+
+export type DesktopStatusPreferences = {
+  alwaysFloat: boolean;
+  avoidFullscreen: boolean;
+  lockPosition: boolean;
+  windowPosition?: DesktopStatusWindowPosition;
+  language?: DesktopStatusLanguage;
+};
 
 export type DesktopStatusMenuActionId =
   | "refresh-data"

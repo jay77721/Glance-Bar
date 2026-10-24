@@ -11,7 +11,7 @@ pub use crate::types::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::menu::{CheckMenuItemBuilder, MenuBuilder};
-use tauri::{Emitter, Manager, PhysicalPosition, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_autostart::MacosLauncher;
@@ -56,35 +56,41 @@ pub(crate) fn clamp_percent(value: f64) -> u8 {
 // ---------------------------------------------------------------------------
 // Tray menu construction + event routing (kept in lib.rs as run() glue).
 // ---------------------------------------------------------------------------
+/// Builds the in-window status-center context menu. Labels follow the stored
+/// language preference (same [`AppLanguage`] source as the tray menu, English
+/// fallback) via the bounded table in `crate::tray`; the check states come
+/// from the current preferences. The result is cached in
+/// `DesktopProductState::menu_items` at startup, so language changes swap the
+/// cached menu through [`rebuild_status_center_menu`] instead of rebuilding
+/// per right-click.
 fn create_status_center_menu<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     preferences: &DesktopStatusPreferences,
 ) -> Result<StatusCenterMenuItems<R>, tauri::Error> {
-    let always_float =
-        CheckMenuItemBuilder::with_id(MENU_ALWAYS_FLOAT, "\u{603B}\u{662F}\u{60AC}\u{6D6E}")
-            .checked(preferences.always_float)
+    let labels = crate::tray::status_center_menu_labels(AppLanguage::from_stored(
+        preferences.language.as_deref(),
+    ));
+    let always_float = CheckMenuItemBuilder::with_id(MENU_ALWAYS_FLOAT, labels.always_float)
+        .checked(preferences.always_float)
+        .build(app)?;
+    let avoid_fullscreen =
+        CheckMenuItemBuilder::with_id(MENU_AVOID_FULLSCREEN, labels.avoid_fullscreen)
+            .checked(preferences.avoid_fullscreen)
             .build(app)?;
-    let avoid_fullscreen = CheckMenuItemBuilder::with_id(
-        MENU_AVOID_FULLSCREEN,
-        "\u{5168}\u{5C4F}\u{65F6}\u{907F}\u{8BA9}",
-    )
-    .checked(preferences.avoid_fullscreen)
-    .build(app)?;
-    let lock_position =
-        CheckMenuItemBuilder::with_id(MENU_LOCK_POSITION, "\u{9501}\u{5B9A}\u{4F4D}\u{7F6E}")
-            .checked(preferences.lock_position)
-            .build(app)?;
+    let lock_position = CheckMenuItemBuilder::with_id(MENU_LOCK_POSITION, labels.lock_position)
+        .checked(preferences.lock_position)
+        .build(app)?;
 
     let menu = MenuBuilder::new(app)
-        .text(MENU_REFRESH_DATA, "\u{5237}\u{65B0}\u{6570}\u{636E}")
+        .text(MENU_REFRESH_DATA, labels.refresh_data)
         .item(&always_float)
         .item(&avoid_fullscreen)
         .item(&lock_position)
         .separator()
-        .text(MENU_RESET_POSITION, "\u{91CD}\u{7F6E}\u{4F4D}\u{7F6E}")
-        .text(MENU_OPEN_SETTINGS, "\u{6253}\u{5F00}\u{8BBE}\u{7F6E}")
+        .text(MENU_RESET_POSITION, labels.reset_position)
+        .text(MENU_OPEN_SETTINGS, labels.open_settings)
         .separator()
-        .text(MENU_QUIT, "\u{9000}\u{51FA}")
+        .text(MENU_QUIT, labels.quit)
         .build()?;
 
     Ok(StatusCenterMenuItems {
@@ -93,6 +99,25 @@ fn create_status_center_menu<R: tauri::Runtime>(
         avoid_fullscreen,
         lock_position,
     })
+}
+
+/// Rebuilds the in-window status-center context menu in place after the
+/// language preference changes — the counterpart of
+/// `crate::tray::rebuild_tray_menu` for the tray menu. The menu is cached at
+/// startup, so a language change swaps the cached items; labels are
+/// re-derived from the already-updated stored preferences (which also carries
+/// the current check states). A rebuild failure leaves the previous menu in
+/// place, so the context menu keeps a usable menu in the prior language.
+pub(crate) fn rebuild_status_center_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let Some(shared_state) = app.try_state::<SharedDesktopProductState<R>>() else {
+        return;
+    };
+    let Ok(mut state) = shared_state.lock() else {
+        return;
+    };
+    if let Ok(menu_items) = create_status_center_menu(app, &state.preferences) {
+        state.menu_items = Some(menu_items);
+    }
 }
 
 fn emit_status_center_settings<R: tauri::Runtime>(
@@ -142,6 +167,16 @@ fn handle_status_center_menu_event<R: tauri::Runtime>(
     state: &SharedDesktopProductState<R>,
     id: &str,
 ) {
+    if id == MENU_RESET_POSITION {
+        if let Some(window) = app.get_webview_window(STATUS_WINDOW_LABEL) {
+            let _ = crate::commands::window::reset_status_window_position_for_window(
+                app, state, &window,
+            );
+        }
+        emit_status_center_action(app, "reset-position", None);
+        return;
+    }
+
     let Ok(mut state) = state.lock() else {
         return;
     };
@@ -190,7 +225,6 @@ fn handle_status_center_menu_event<R: tauri::Runtime>(
                 Some(state.preferences.lock_position),
             );
         }
-        MENU_RESET_POSITION => emit_status_center_action(app, "reset-position", None),
         MENU_OPEN_SETTINGS => request_open_settings(app, "menu"),
         MENU_QUIT => {
             emit_status_center_action(app, "quit", None);
@@ -285,12 +319,7 @@ pub fn run() {
 
             let preferences = crate::preferences::load_status_center_preferences(app.handle());
             let menu_items = create_status_center_menu(app.handle(), &preferences)?;
-            let tray_menu = crate::tray::create_tray_menu(app.handle())?;
-
-            let _tray =
-                crate::tray::build_tray_icon(app.handle().clone(), &tray_menu, |app_handle| {
-                    toggle_status_center_window(app_handle);
-                })?;
+            crate::tray::attach_tray(app.handle(), &preferences, toggle_status_center_window)?;
 
             if let Ok(mut state) = setup_state.lock() {
                 state.preferences = preferences.clone();
@@ -299,23 +328,10 @@ pub fn run() {
 
             if let Some(window) = app.get_webview_window(STATUS_WINDOW_LABEL) {
                 crate::commands::window::disable_dwm_window_shadow(&window, shadow_shutdown);
-
-                if let Ok(monitors) = window.available_monitors() {
-                    if let Some(monitor) = monitors.first() {
-                        let work_area = monitor.work_area();
-                        let scale = monitor.scale_factor();
-                        let window_width = (303.0 * scale) as i32;
-                        let window_height = (64.0 * scale) as i32;
-                        let margin = (8.0 * scale) as i32;
-                        let x = work_area.position.x + work_area.size.width as i32
-                            - window_width
-                            - margin;
-                        let y = work_area.position.y + work_area.size.height as i32
-                            - window_height
-                            - margin;
-                        let _ = window.set_position(PhysicalPosition::new(x, y));
-                    }
-                }
+                let _ = crate::commands::window::restore_status_window_position_for_window(
+                    &window,
+                    preferences.window_position.as_ref(),
+                );
 
                 let app_handle = app.handle().clone();
                 window.on_window_event(move |event| {
@@ -344,12 +360,15 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::diagnostics::get_app_runtime_metadata,
             commands::media::get_media_session_status,
             commands::system::get_system_performance,
             commands::system::get_overlay_policy,
             commands::window::set_status_window_floating,
             commands::window::correct_status_window_position,
             commands::window::start_window_drag,
+            commands::window::persist_status_window_position,
+            commands::window::reset_status_window_position,
             commands::window::show_status_center_context_menu,
             commands::window::get_status_center_settings,
             commands::window::set_status_center_preferences,

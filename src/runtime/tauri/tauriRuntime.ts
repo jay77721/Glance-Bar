@@ -7,6 +7,7 @@ import type {
   GuestProviderSourceHealthMap,
   GuestProviderSourceQuality,
   HubEvent,
+  MediaSessionCode,
 } from "@/entities";
 
 import {
@@ -16,7 +17,6 @@ import {
   parseHubEvents,
   snapshotHubEvent,
 } from "../../shared/lib/runtimeGuards";
-
 
 export const TAURI_FIXTURE_COMMAND = "get_hub_event_fixtures";
 export const TAURI_RUNTIME_CAPABILITIES_COMMAND = "get_runtime_capabilities";
@@ -28,10 +28,7 @@ export type TauriInvoke = (command: string, args?: Record<string, unknown>) => P
 
 type TauriRuntimeDiagnosticCode = "unavailable" | "invoke-failed" | "malformed";
 type TauriRuntimeDiagnosticSurface =
-  | "fixtureEvents"
-  | "runtimeCapabilities"
-  | "guestProviderCapabilities"
-  | "mediaSession";
+  "fixtureEvents" | "runtimeCapabilities" | "guestProviderCapabilities" | "mediaSession";
 type TauriRuntimeDiagnosticCommand =
   | typeof TAURI_FIXTURE_COMMAND
   | typeof TAURI_RUNTIME_CAPABILITIES_COMMAND
@@ -105,7 +102,7 @@ export type TauriMediaSessionStatus = {
   durationMs?: number;
   title?: string;
   artist?: string;
-  code: "available" | "not-playing" | "unsupported" | "provider-failed" | "sta-timeout";
+  code: MediaSessionCode;
   checkedAt: number;
 };
 
@@ -693,7 +690,11 @@ function isMediaSessionCode(value: unknown): value is TauriMediaSessionStatus["c
     value === "not-playing" ||
     value === "unsupported" ||
     value === "provider-failed" ||
-    value === "sta-timeout"
+    value === "sta-timeout" ||
+    value === "no-session" ||
+    value === "no-playback-info" ||
+    value === "no-status" ||
+    value === "no-timeline"
   );
 }
 

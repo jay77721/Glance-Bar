@@ -7,6 +7,25 @@ export type HubTask = {
   subtitle: string;
   progress?: number;
   accent: "pink" | "blue" | "green" | "cyan";
+  source?: "mock" | "system";
+  metadata?: Record<string, unknown>;
+};
+
+export type DownloadObservationStatus = "active" | "completed" | "ended_unknown" | "error";
+
+export type ProgressAccuracy = "none" | "estimated" | "exact";
+export type DownloadProgressAccuracy = ProgressAccuracy;
+
+export type DownloadObservationCode = "available" | "unsupported" | "permission-denied" | "error";
+
+export type DownloadObservation = {
+  status: "idle" | DownloadObservationStatus;
+  activeDownloads: number;
+  progress?: number;
+  progressAccuracy: DownloadProgressAccuracy;
+  controllable: boolean;
+  code: DownloadObservationCode;
+  checkedAt: number;
 };
 
 export type MediaSessionPayload = {
@@ -19,6 +38,17 @@ export type MediaSessionPayload = {
   artist?: string;
 };
 
+export type MediaSessionCode =
+  | "available"
+  | "not-playing"
+  | "unsupported"
+  | "provider-failed"
+  | "sta-timeout"
+  | "no-session"
+  | "no-playback-info"
+  | "no-status"
+  | "no-timeline";
+
 export type ClipboardPayload = {
   text: string;
   sourceApp: string;
@@ -28,8 +58,12 @@ export type ClipboardPayload = {
 export type FocusAssistPayload = {
   active: boolean;
   profile: string;
+  code?: FocusAssistCode;
+  controllable?: boolean;
   checkedAt: number;
 };
+
+export type FocusAssistCode = "available" | "unsupported" | "permission-denied" | "error";
 
 export type SystemPerformancePayload = {
   cpu: number;
@@ -37,12 +71,37 @@ export type SystemPerformancePayload = {
   downloadSpeed: number;
   uploadSpeed: number;
   quality: "live" | "fallback" | "stale" | "unavailable";
+  /** Monotonic observation time supplied by the runtime boundary. */
+  checkedAt?: number;
+  /** Bounded diagnostic code; raw native errors never cross the boundary. */
+  code?:
+    | "available"
+    | "unsupported"
+    | "permission-denied"
+    | "malformed"
+    | "timeout"
+    | "invoke-failed"
+    | "unavailable";
 };
 
 export type HubEvent = {
   id: string;
   type: "music" | "ai" | "download" | "notification" | "media" | "clipboard" | "focus" | "system";
-  source: "mock" | "system" | "music" | "download" | "ai" | "notification" | "media" | "clipboard" | "focus" | "git" | "docker" | "npm";
+  source:
+    | "mock"
+    | "system"
+    | "music"
+    | "download"
+    | "ai"
+    | "notification"
+    | "media"
+    | "clipboard"
+    | "focus"
+    | "git"
+    | "docker"
+    | "npm";
+  /** Origin of the observation, independent from the provider kind in `source`. */
+  origin?: "mock" | "system";
   createdAt: number;
   expiresAt?: number;
   progress?: number;

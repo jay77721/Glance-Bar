@@ -9,8 +9,7 @@ use tauri::menu::Menu;
 /// All WinRT async calls run on this thread; the MTA apartment lets the
 /// thread pool signal async completions without a dedicated message pump.
 /// The enum is defined unconditionally: it only carries plain channel
-/// senders, and the non-Windows `start_mta_media_thread` stub must still
-/// name the type in its signature.
+/// senders, so every platform can name the type in command signatures.
 pub enum MediaRequest {
     Read(std_mpsc::Sender<MediaSessionStatus>),
     Action(String, std_mpsc::Sender<Result<MediaControlResult, String>>),
@@ -31,12 +30,65 @@ pub const MEDIA_REFRESH_INTERVAL: Duration = Duration::from_secs(20);
 /// more wakeups per second.
 pub const MEDIA_POLL_INTERVAL: Duration = Duration::from_millis(1000);
 
+/// In-app language selection shared by the frontend i18n switch and the
+/// native tray menu labels. Adding a language means extending both the
+/// serde remap in [`deserialize_stored_language`] and the tray label table
+/// in `crate::tray`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppLanguage {
+    En,
+    ZhCn,
+}
+
+impl AppLanguage {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AppLanguage::En => "en",
+            AppLanguage::ZhCn => "zh-CN",
+        }
+    }
+
+    /// Maps a persisted (or IPC-supplied) language string onto a known
+    /// language. Missing and unknown values fall back to English — the same
+    /// fallback the tray label table applies.
+    #[must_use]
+    pub fn from_stored(value: Option<&str>) -> Self {
+        match value {
+            Some("zh-CN") => AppLanguage::ZhCn,
+            _ => AppLanguage::En,
+        }
+    }
+}
+
+/// Remaps unknown language strings to `None` during decode so a corrupt or
+/// future value never invalidates the whole preferences document: the other
+/// fields still decode, and label selection falls back to English.
+fn deserialize_stored_language<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(match value.as_deref() {
+        Some("en" | "zh-CN") => value,
+        _ => None,
+    })
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopStatusPreferences {
     pub always_float: bool,
     pub avoid_fullscreen: bool,
     pub lock_position: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_position: Option<StatusWindowPosition>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_stored_language"
+    )]
+    pub language: Option<String>,
 }
 
 impl Default for DesktopStatusPreferences {
@@ -45,8 +97,28 @@ impl Default for DesktopStatusPreferences {
             always_float: true,
             avoid_fullscreen: true,
             lock_position: false,
+            window_position: None,
+            language: None,
         }
     }
+}
+
+/// Last known physical window position plus the monitor work-area facts used
+/// to restore it as a logical position after DPI or monitor changes.
+///
+/// We intentionally persist only bounded geometry and scale data. Monitor
+/// names, paths, usernames, and other machine-identifying values never enter
+/// the preferences file or IPC payload.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusWindowPosition {
+    pub x: i32,
+    pub y: i32,
+    pub work_area_x: i32,
+    pub work_area_y: i32,
+    pub work_area_width: u32,
+    pub work_area_height: u32,
+    pub scale_factor_milli: u16,
 }
 
 #[derive(Clone, Serialize)]
@@ -118,6 +190,19 @@ pub struct RuntimeCapabilities {
     pub configured_shell_window: ConfiguredShellWindow,
 }
 
+/// Bounded application metadata exposed to the diagnostics surface.
+///
+/// This deliberately contains only build/runtime facts. Hostnames, paths,
+/// account names, and other machine-identifying values must not cross the
+/// Tauri boundary.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppRuntimeMetadata {
+    pub app_version: String,
+    pub platform: &'static str,
+    pub runtime: &'static str,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GuestProviderCapability {
@@ -161,13 +246,29 @@ pub struct ConfiguredShellWindow {
     pub centered: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemPerformanceSnapshot {
     pub cpu: u8,
     pub memory: u8,
     pub download_speed: u64,
     pub upload_speed: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemPerformanceDiagnosticPayload {
+    pub quality: &'static str,
+    pub code: &'static str,
+    pub source: &'static str,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemPerformanceStatusPayload {
+    pub snapshot: SystemPerformanceSnapshot,
+    pub diagnostic: SystemPerformanceDiagnosticPayload,
+    pub checked_at: u64,
 }
 
 #[derive(Clone, Serialize)]
@@ -204,6 +305,8 @@ pub struct WindowPositionCorrection {
 pub struct FocusAssistStatePayload {
     pub active: bool,
     pub profile: String,
+    pub code: &'static str,
+    pub controllable: bool,
     pub checked_at: u64,
 }
 
@@ -225,7 +328,9 @@ pub struct DownloadControlResult {
 pub struct DownloadFolderStatus {
     pub status: &'static str,
     pub active_downloads: u32,
-    pub progress: u8,
+    pub progress: Option<u8>,
+    pub progress_accuracy: &'static str,
+    pub controllable: bool,
     pub code: &'static str,
     pub checked_at: u64,
 }

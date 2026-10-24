@@ -10,7 +10,6 @@ import type {
 
 import { clampProgress, isFiniteNumber, snapshotHubEvent } from "../shared/lib/runtimeGuards";
 
-
 const taskAccentMap: Record<string, HubTask["accent"]> = {
   music: "pink",
   ai: "blue",
@@ -95,6 +94,8 @@ function eventToTask(event: HubEvent): HubTask {
           : undefined
         : clampProgress(event.progress),
     accent: taskAccentMap[event.type] ?? "blue",
+    source: event.origin ?? (event.source === "mock" ? "mock" : "system"),
+    metadata: event.metadata ? { ...event.metadata } : undefined,
   };
 }
 

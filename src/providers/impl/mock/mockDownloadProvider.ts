@@ -8,11 +8,7 @@ import {
   createTickingProvider,
   resolveNow,
 } from "./shared";
-import type {
-  HubProvider,
-  MockProviderOptions,
-} from "../../core/types";
-
+import type { HubProvider, MockProviderOptions } from "../../core/types";
 
 export const createMockDownloadEvent = (options: MockProviderOptions = {}): HubEvent => {
   const createdAt = resolveNow(options);
@@ -21,6 +17,7 @@ export const createMockDownloadEvent = (options: MockProviderOptions = {}): HubE
     id: `mock-download-download-${createdAt}`,
     type: "download",
     source: "download",
+    origin: "mock",
     createdAt,
     progress: 45,
     payload: {
@@ -54,6 +51,7 @@ const buildDownloadEvent = (tick: number, createdAt: number): HubEvent => {
     id: `mock-download-download-${createdAt}`,
     type: "download",
     source: "download",
+    origin: "mock",
     createdAt,
     progress: capped,
     payload,

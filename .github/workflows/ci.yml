@@ -20,7 +20,6 @@ concurrency:
 
 jobs:
   lint:
-    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'CI')
     name: lint
     runs-on: ubuntu-latest
     steps:
@@ -33,9 +32,10 @@ jobs:
         run: npm ci
       - name: ESLint
         run: npm run lint
+      - name: Prettier check
+        run: npm run format:check
 
   test:
-    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'CI')
     name: test (node ${{ matrix.node }})
     runs-on: ubuntu-latest
     strategy:
@@ -72,7 +72,6 @@ jobs:
         run: npx vitest run --coverage --coverage.provider=v8 --coverage.reportsDirectory=coverage --coverage.thresholds.lines=80 --coverage.thresholds.functions=80 --coverage.include="src/providers/**" --coverage.include="src/runtime/**" --coverage.include="src/state/**"
 
   typecheck:
-    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'CI')
     name: typecheck
     runs-on: ubuntu-latest
     steps:
@@ -87,7 +86,6 @@ jobs:
         run: npx tsc -b --noEmit
 
   rust:
-    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'CI')
     name: rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -117,9 +115,10 @@ jobs:
         run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -W clippy::all -W clippy::pedantic --allow clippy::module_name_repetitions
       - name: Cargo fmt check
         run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+      - name: Cargo test
+        run: cargo test --manifest-path src-tauri/Cargo.toml
 
   build:
-    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'CI')
     name: build
     runs-on: ubuntu-latest
     steps:

@@ -1,4 +1,4 @@
-import { describe, it, vi, beforeEach } from "vitest";
+import { describe, it, vi, beforeEach, afterEach } from "vitest";
 
 // Hoist: shared by both the mock factory and the test body so
 // `vi.mock` can reference the same spy as the test assertions.
@@ -18,6 +18,7 @@ import {
   MEDIA_SESSION_CHANGED_EVENT,
   NOTIFICATIONS_CHANGED_EVENT,
   getFocusAssistState,
+  getFocusAssistMonitorSupport,
   getNotificationSummary,
   getDownloadMonitorSupport,
   loadDownloadState,
@@ -27,6 +28,8 @@ import {
   onMediaSessionChanged,
   onNotificationsChanged,
   parseDownloadChangedPayload,
+  parseFocusAssistState,
+  parseMediaSessionChangedPayload,
   type ClipboardChangedPayload,
   type DownloadChangedPayload,
   type FocusAssistState,
@@ -181,6 +184,8 @@ describe("systemMonitorRuntime.test", () => {
       const payload: FocusAssistState = {
         active: true,
         profile: "alarms-only",
+        code: "available",
+        controllable: true,
         checkedAt: 1_780_743_600_000,
       };
       fire(payload);
@@ -194,7 +199,13 @@ describe("systemMonitorRuntime.test", () => {
       const received: FocusAssistState[] = [];
       await onFocusAssistChanged((state) => received.push(state));
 
-      fire({ active: false, profile: "off", checkedAt: 0 });
+      fire({
+        active: false,
+        profile: "off",
+        code: "available",
+        controllable: true,
+        checkedAt: 0,
+      });
 
       const first = received[0];
       if (!first) {
@@ -203,6 +214,31 @@ describe("systemMonitorRuntime.test", () => {
       assert.equal(first.active, false);
       assert.equal(first.profile, "off");
       assert.equal(first.checkedAt, 0);
+    });
+
+    it("drops malformed or contradictory focus-assist events", async () => {
+      const { fire } = captureListen();
+      const received: FocusAssistState[] = [];
+      await onFocusAssistChanged((state) => received.push(state));
+
+      fire({
+        active: true,
+        profile: "off",
+        code: "unsupported",
+        controllable: false,
+        checkedAt: 1,
+      });
+      fire({ active: false, profile: "off", code: "unknown", controllable: false, checkedAt: 2 });
+      fire({
+        active: false,
+        profile: "off",
+        code: "unsupported",
+        controllable: false,
+        checkedAt: 3,
+      });
+
+      assert.equal(received.length, 1);
+      assert.equal(received[0]?.code, "unsupported");
     });
 
     it("returns the unlisten function for cleanup", async () => {
@@ -313,6 +349,29 @@ describe("systemMonitorRuntime.test", () => {
       assert.equal(first.progress, 50);
     });
 
+    it("drops malformed media payloads instead of trusting the event type", async () => {
+      const { fire } = captureListen();
+      const received: MediaSessionChangedPayload[] = [];
+      await onMediaSessionChanged((status) => received.push(status));
+
+      fire({
+        available: true,
+        playbackStatus: "playing",
+        progress: 140,
+        code: "available",
+        checkedAt: 1_780_743_600_000,
+      });
+      fire({
+        available: true,
+        playbackStatus: "playing",
+        progress: 10,
+        code: "not-a-code",
+        checkedAt: 1_780_743_600_000,
+      });
+
+      assert.equal(received.length, 0);
+    });
+
     it("returns the unlisten function for cleanup", async () => {
       const { unlisten } = captureListen();
 
@@ -333,6 +392,46 @@ describe("systemMonitorRuntime.test", () => {
         rejected = true;
       }
       assert.equal(rejected, true);
+    });
+  });
+
+  describe("parseMediaSessionChangedPayload", () => {
+    it("accepts native no-timeline facts and keeps optional timeline fields absent", () => {
+      const result = parseMediaSessionChangedPayload({
+        available: true,
+        playbackStatus: "playing",
+        progress: 0,
+        code: "no-timeline",
+        checkedAt: 1_780_743_600_000,
+      });
+
+      assert.equal(result?.code, "no-timeline");
+      assert.equal(result?.positionMs, undefined);
+      assert.equal(result?.durationMs, undefined);
+    });
+
+    it("rejects negative timeline values and implausibly future timestamps", () => {
+      assert.equal(
+        parseMediaSessionChangedPayload({
+          available: true,
+          playbackStatus: "paused",
+          progress: 20,
+          positionMs: -1,
+          code: "available",
+          checkedAt: 1,
+        }),
+        undefined,
+      );
+      assert.equal(
+        parseMediaSessionChangedPayload({
+          available: true,
+          playbackStatus: "paused",
+          progress: 20,
+          code: "available",
+          checkedAt: Date.now() + 2 * 24 * 60 * 60 * 1_000,
+        }),
+        undefined,
+      );
     });
   });
 
@@ -396,9 +495,11 @@ describe("systemMonitorRuntime.test", () => {
       await onDownloadChanged((status) => received.push(status));
 
       const payload: DownloadChangedPayload = {
-        status: "downloading",
+        status: "active",
         activeDownloads: 2,
         progress: 33,
+        progressAccuracy: "exact",
+        controllable: false,
         code: "available",
         checkedAt: 1_780_743_600_000,
       };
@@ -416,7 +517,8 @@ describe("systemMonitorRuntime.test", () => {
       fire({
         status: "completed",
         activeDownloads: 0,
-        progress: 100,
+        progressAccuracy: "none",
+        controllable: false,
         code: "available",
         checkedAt: 12345,
       });
@@ -426,8 +528,25 @@ describe("systemMonitorRuntime.test", () => {
         throw new Error("expected payload to be forwarded");
       }
       assert.equal(first.status, "completed");
-      assert.equal(first.progress, 100);
+      assert.equal(first.progress, undefined);
       assert.equal(first.checkedAt, 12345);
+    });
+
+    it("ignores malformed native event payloads", async () => {
+      const { fire } = captureListen();
+      const received: DownloadChangedPayload[] = [];
+      await onDownloadChanged((status) => received.push(status));
+
+      fire({
+        status: "active",
+        activeDownloads: 1,
+        progressAccuracy: "not-real",
+        controllable: false,
+        code: "available",
+        checkedAt: 12345,
+      });
+
+      assert.equal(received.length, 0);
     });
 
     it("returns the unlisten function for cleanup", async () => {
@@ -456,16 +575,20 @@ describe("systemMonitorRuntime.test", () => {
   describe("parseDownloadChangedPayload", () => {
     it("maps a well-formed downloading payload", () => {
       const result = parseDownloadChangedPayload({
-        status: "downloading",
+        status: "active",
         activeDownloads: 1,
         progress: 42,
+        progressAccuracy: "exact",
+        controllable: false,
         code: "available",
         checkedAt: 1_780_743_600_000,
       });
       assert.deepEqual(result, {
-        status: "downloading",
+        status: "active",
         activeDownloads: 1,
         progress: 42,
+        progressAccuracy: "exact",
+        controllable: false,
         code: "available",
         checkedAt: 1_780_743_600_000,
       });
@@ -475,32 +598,52 @@ describe("systemMonitorRuntime.test", () => {
       const result = parseDownloadChangedPayload({
         status: "completed",
         activeDownloads: 0,
-        progress: 100,
+        progressAccuracy: "none",
+        controllable: false,
         code: "available",
         checkedAt: 1,
       });
       assert.equal(result?.status, "completed");
-      assert.equal(result?.progress, 100);
+      assert.equal(result?.progress, undefined);
     });
 
-    it("clamps an out-of-range progress into [0, 100]", () => {
+    it("maps an ended observation without inventing a successful completion", () => {
+      const result = parseDownloadChangedPayload({
+        status: "ended_unknown",
+        activeDownloads: 0,
+        progressAccuracy: "none",
+        controllable: false,
+        code: "available",
+        checkedAt: 1,
+      });
+
+      assert.equal(result?.status, "ended_unknown");
+      assert.equal(result?.progress, undefined);
+      assert.equal(result?.controllable, false);
+    });
+
+    it("rejects out-of-range progress instead of inventing a percentage", () => {
       const tooHigh = parseDownloadChangedPayload({
-        status: "downloading",
+        status: "active",
         activeDownloads: 1,
         progress: 250,
+        progressAccuracy: "exact",
+        controllable: false,
         code: "available",
         checkedAt: 1,
       });
-      assert.equal(tooHigh?.progress, 100);
+      assert.equal(tooHigh, undefined);
 
       const tooLow = parseDownloadChangedPayload({
-        status: "downloading",
+        status: "active",
         activeDownloads: 1,
         progress: -10,
+        progressAccuracy: "exact",
+        controllable: false,
         code: "available",
         checkedAt: 1,
       });
-      assert.equal(tooLow?.progress, 0);
+      assert.equal(tooLow, undefined);
     });
 
     it("returns undefined for a primitive payload", () => {
@@ -513,9 +656,11 @@ describe("systemMonitorRuntime.test", () => {
 
     it("returns undefined when a required field is missing", () => {
       const result = parseDownloadChangedPayload({
-        status: "downloading",
+        status: "active",
         activeDownloads: 1,
         progress: 42,
+        progressAccuracy: "exact",
+        controllable: false,
         // code + checkedAt missing
       });
       assert.equal(result, undefined);
@@ -531,15 +676,95 @@ describe("systemMonitorRuntime.test", () => {
       });
       assert.equal(result, undefined);
     });
+
+    it("returns undefined when progress accuracy is missing or invalid", () => {
+      const missingAccuracy = parseDownloadChangedPayload({
+        status: "active",
+        activeDownloads: 1,
+        controllable: false,
+        code: "available",
+        checkedAt: 1,
+      });
+      const invalidAccuracy = parseDownloadChangedPayload({
+        status: "active",
+        activeDownloads: 1,
+        progressAccuracy: "guess",
+        controllable: false,
+        code: "available",
+        checkedAt: 1,
+      });
+
+      assert.equal(missingAccuracy, undefined);
+      assert.equal(invalidAccuracy, undefined);
+    });
+
+    it("returns undefined when exact progress has no numeric value", () => {
+      const result = parseDownloadChangedPayload({
+        status: "active",
+        activeDownloads: 1,
+        progressAccuracy: "exact",
+        controllable: false,
+        code: "available",
+        checkedAt: 1,
+      });
+
+      assert.equal(result, undefined);
+    });
+
+    it("rejects unbounded counts, negative timestamps, and inconsistent status facts", () => {
+      const tooMany = parseDownloadChangedPayload({
+        status: "active",
+        activeDownloads: 1_001,
+        progressAccuracy: "none",
+        controllable: false,
+        code: "available",
+        checkedAt: 1,
+      });
+      const negativeTimestamp = parseDownloadChangedPayload({
+        status: "active",
+        activeDownloads: 1,
+        progressAccuracy: "none",
+        controllable: false,
+        code: "available",
+        checkedAt: -1,
+      });
+      const activeWithoutDownloads = parseDownloadChangedPayload({
+        status: "active",
+        activeDownloads: 0,
+        progressAccuracy: "none",
+        controllable: false,
+        code: "available",
+        checkedAt: 1,
+      });
+      const terminalWithDownloads = parseDownloadChangedPayload({
+        status: "ended_unknown",
+        activeDownloads: 1,
+        progressAccuracy: "none",
+        controllable: false,
+        code: "available",
+        checkedAt: 1,
+      });
+      const implausiblyFuture = parseDownloadChangedPayload({
+        status: "active",
+        activeDownloads: 1,
+        progressAccuracy: "none",
+        controllable: false,
+        code: "available",
+        checkedAt: Date.now() + 2 * 24 * 60 * 60 * 1_000,
+      });
+
+      assert.equal(tooMany, undefined);
+      assert.equal(negativeTimestamp, undefined);
+      assert.equal(activeWithoutDownloads, undefined);
+      assert.equal(terminalWithDownloads, undefined);
+      assert.equal(implausiblyFuture, undefined);
+    });
   });
 
   // ── loadDownloadState (polling fetcher) ───────────────────────
 
   describe("loadDownloadState", () => {
-    function makeInvoke(
-      result: unknown,
-      calls: string[],
-    ): TauriInvoke {
+    function makeInvoke(result: unknown, calls: string[]): TauriInvoke {
       return async (command) => {
         calls.push(command);
         return result;
@@ -555,9 +780,11 @@ describe("systemMonitorRuntime.test", () => {
       const calls: string[] = [];
       const invoke = makeInvoke(
         {
-          status: "downloading",
+          status: "active",
           activeDownloads: 1,
           progress: 42,
+          progressAccuracy: "exact",
+          controllable: false,
           code: "available",
           checkedAt: 1_780_743_600_000,
         },
@@ -568,9 +795,11 @@ describe("systemMonitorRuntime.test", () => {
 
       assert.deepEqual(calls, ["get_download_state"]);
       assert.deepEqual(result, {
-        status: "downloading",
+        status: "active",
         activeDownloads: 1,
         progress: 42,
+        progressAccuracy: "exact",
+        controllable: false,
         code: "available",
         checkedAt: 1_780_743_600_000,
       });
@@ -651,10 +880,7 @@ describe("systemMonitorRuntime.test", () => {
   // ── getFocusAssistState (polling fetcher) ────────────────────
 
   describe("getFocusAssistState", () => {
-    function makeInvoke(
-      result: unknown,
-      calls: string[],
-    ): TauriInvoke {
+    function makeInvoke(result: unknown, calls: string[]): TauriInvoke {
       return async (command) => {
         calls.push(command);
         return result;
@@ -670,7 +896,13 @@ describe("systemMonitorRuntime.test", () => {
     it("invokes get_focus_assist_state and maps a well-formed payload", async () => {
       const calls: string[] = [];
       const invoke = makeInvoke(
-        { active: true, profile: "priority-only", checkedAt: 1_780_743_600_000 },
+        {
+          active: true,
+          profile: "priority-only",
+          code: "available",
+          controllable: true,
+          checkedAt: 1_780_743_600_000,
+        },
         calls,
       );
 
@@ -680,39 +912,73 @@ describe("systemMonitorRuntime.test", () => {
       assert.deepEqual(result, {
         active: true,
         profile: "priority-only",
+        code: "available",
+        controllable: true,
         checkedAt: 1_780_743_600_000,
       });
     });
 
-    it("normalizes non-boolean active to false", async () => {
-      const invoke = makeInvoke({ active: "yes", profile: "off", checkedAt: 1 }, []);
+    it("rejects non-boolean active instead of treating it as inactive", async () => {
+      const invoke = makeInvoke(
+        { active: "yes", profile: "off", code: "available", controllable: true, checkedAt: 1 },
+        [],
+      );
       const result = await getFocusAssistState(invoke);
 
-      assert.equal(result?.active, false);
+      assert.equal(result, undefined);
     });
 
-    it("normalizes a non-string profile to an empty string", async () => {
-      const invoke = makeInvoke({ active: true, profile: 42, checkedAt: 1 }, []);
+    it("rejects a non-string profile instead of inventing an empty label", async () => {
+      const invoke = makeInvoke(
+        { active: true, profile: 42, code: "available", controllable: true, checkedAt: 1 },
+        [],
+      );
       const result = await getFocusAssistState(invoke);
 
-      assert.equal(result?.profile, "");
+      assert.equal(result, undefined);
     });
 
-    it("stamps checkedAt with the current time when the payload omits it", async () => {
-      const before = Date.now();
-      const invoke = makeInvoke({ active: false, profile: "off" }, []);
+    it("rejects a payload that omits capability facts", async () => {
+      const invoke = makeInvoke({ active: false, profile: "off", checkedAt: 1 }, []);
       const result = await getFocusAssistState(invoke);
-      const after = Date.now();
 
-      assert.ok(result?.checkedAt !== undefined);
-      assert.ok(result?.checkedAt >= before && result.checkedAt <= after);
+      assert.equal(result, undefined);
     });
 
-    it("stamps checkedAt when the payload carries a non-number value", async () => {
-      const invoke = makeInvoke({ active: false, profile: "off", checkedAt: "soon" }, []);
+    it("rejects an unknown observation code", async () => {
+      const invoke = makeInvoke(
+        { active: false, profile: "off", code: "unknown", controllable: false, checkedAt: 1 },
+        [],
+      );
       const result = await getFocusAssistState(invoke);
 
-      assert.ok(typeof result?.checkedAt === "number");
+      assert.equal(result, undefined);
+    });
+
+    it("rejects an active observation that is not available", async () => {
+      const invoke = makeInvoke(
+        {
+          active: true,
+          profile: "off",
+          code: "permission-denied",
+          controllable: false,
+          checkedAt: 1,
+        },
+        [],
+      );
+      const result = await getFocusAssistState(invoke);
+
+      assert.equal(result, undefined);
+    });
+
+    it("rejects a non-number checkedAt", async () => {
+      const invoke = makeInvoke(
+        { active: false, profile: "off", code: "available", controllable: true, checkedAt: "soon" },
+        [],
+      );
+      const result = await getFocusAssistState(invoke);
+
+      assert.equal(result, undefined);
     });
 
     it("returns undefined for a primitive payload", async () => {
@@ -741,11 +1007,39 @@ describe("systemMonitorRuntime.test", () => {
 
   // ── getNotificationSummary (polling fetcher) ────────────────
 
+  describe("getFocusAssistMonitorSupport", () => {
+    beforeEach(() => {
+      delete (globalThis as Record<string, unknown>).__TAURI__;
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      delete (globalThis as Record<string, unknown>).__TAURI__;
+    });
+
+    it("returns unsupported outside the Tauri runtime", () => {
+      vi.stubGlobal("navigator", { platform: "Win32" });
+
+      assert.equal(getFocusAssistMonitorSupport(), "unsupported");
+    });
+
+    it("returns available on Windows in a Tauri runtime", () => {
+      vi.stubGlobal("navigator", { platform: "Win32" });
+      vi.stubGlobal("__TAURI__", { core: { invoke: async () => undefined } });
+
+      assert.equal(getFocusAssistMonitorSupport(), "available");
+    });
+
+    it("returns unsupported on non-Windows even in a Tauri runtime", () => {
+      vi.stubGlobal("navigator", { platform: "Linux" });
+      vi.stubGlobal("__TAURI__", { core: { invoke: async () => undefined } });
+
+      assert.equal(getFocusAssistMonitorSupport(), "unsupported");
+    });
+  });
+
   describe("getNotificationSummary", () => {
-    function makeInvoke(
-      result: unknown,
-      calls: string[],
-    ): TauriInvoke {
+    function makeInvoke(result: unknown, calls: string[]): TauriInvoke {
       return async (command) => {
         calls.push(command);
         return result;
@@ -760,10 +1054,7 @@ describe("systemMonitorRuntime.test", () => {
 
     it("invokes get_notification_summary and maps a well-formed payload", async () => {
       const calls: string[] = [];
-      const invoke = makeInvoke(
-        { focusAssistActive: true, checkedAt: 1_780_743_600_000 },
-        calls,
-      );
+      const invoke = makeInvoke({ focusAssistActive: true, checkedAt: 1_780_743_600_000 }, calls);
 
       const result = await getNotificationSummary(invoke);
 

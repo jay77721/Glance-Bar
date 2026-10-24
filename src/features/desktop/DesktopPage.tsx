@@ -5,6 +5,7 @@ import { getDesktopStatusShellCopy } from "@/entities/status/config";
 
 import { SettingsPanel } from "./components/SettingsPanel";
 import {
+  useAppLanguage,
   useAppWindow,
   useAutostart,
   useContextMenu,
@@ -26,7 +27,6 @@ import { MediaStatusTemplate } from "./templates/MediaStatusTemplate";
 import { NotificationStatusTemplate } from "./templates/NotificationStatusTemplate";
 import { ResidentStatusTemplate } from "./templates/ResidentStatusTemplate";
 import { UpdateStatusTemplate } from "./templates/UpdateStatusTemplate";
-
 
 function renderDesktopStatusTemplate(state: DesktopStatusState) {
   switch (state.kind) {
@@ -62,6 +62,10 @@ export function DesktopPage() {
   // Preferences
   const { preferences, updatePreferences } = usePreferences();
 
+  // Language selection — persists through the preferences runtime path so the
+  // native tray menu follows the same setting, and keeps i18next in sync.
+  const { selectLanguage } = useAppLanguage({ preferences, updatePreferences });
+
   // Drag controller (lock-position preference synced inside the hook)
   const { isDraggingRef, handlePointerDown } = useDragController({
     lockPosition: preferences.lockPosition,
@@ -81,6 +85,7 @@ export function DesktopPage() {
     refreshRuntime,
     preferredWindowMs,
     providerRecords,
+    diagnosticEvents,
   } = useDesktopStatusRuntime(metrics, diagnostic.quality);
 
   // Overlay policy (fullscreen avoidance + floating)
@@ -90,13 +95,12 @@ export function DesktopPage() {
   });
 
   // Settings actions (preference toggles + menu forwarding)
-  const { toggleAlwaysFloat, toggleAvoidFullscreen, toggleLockPosition } =
-    useSettingsActions({
-      preferences,
-      updatePreferences,
-      overlayStateRef,
-      isDraggingRef,
-    });
+  const { toggleAlwaysFloat, toggleAvoidFullscreen, toggleLockPosition } = useSettingsActions({
+    preferences,
+    updatePreferences,
+    overlayStateRef,
+    isDraggingRef,
+  });
 
   // Window lifecycle (reset, quit, recall)
   const { resetPosition, recallStatusCenter } = useWindowLifecycle({
@@ -144,10 +148,12 @@ export function DesktopPage() {
           activeStatusKind={activeStatusKind}
           autostartEnabled={autostartEnabled}
           providerRecords={providerRecords}
+          diagnosticEvents={diagnosticEvents}
           onToggleAlwaysFloat={toggleAlwaysFloat}
           onToggleAvoidFullscreen={toggleAvoidFullscreen}
           onToggleLockPosition={toggleLockPosition}
           onToggleAutostart={toggleAutostart}
+          onSelectLanguage={selectLanguage}
           onKindSelect={handleKindSelect}
           onRefresh={refresh}
           onResetPosition={resetPosition}

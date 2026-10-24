@@ -37,13 +37,13 @@ The bar shows meaningful transfer progress and the completion/failure outcome.
 
 | Aspect | Definition |
 |---|---|
-| **Source** | Download tasks reported through the provider pipeline. In the current build these are fixture/mock tasks; the real download provider path is not yet production-ready. |
-| **Display** | The item being transferred, a progress percentage, a detail line (for example the transferred/total size), and a progress bar. A pause/resume toggle and a cancel button are shown alongside the detail. A health badge indicates source quality. |
+| **Source** | A Windows Downloads-folder observation reported through the provider pipeline. The observer exposes only the active count and bounded lifecycle facts; it does not expose file names or paths. The fixture provider remains available for deterministic showcase/test states. |
+| **Display** | The number of active downloads, a detail line, and a progress rail. Because the folder observer cannot know the final size, the real path uses an indeterminate rail instead of an exact percentage. A health badge indicates source quality. |
 | **Expiry** | A download is shown while it is in progress. On completion or failure the bar surfaces the outcome for a bounded period, then returns to the next useful state. |
-| **Actions** | Pause/resume, cancel. |
-| **Fallback** | When the download provider cannot be controlled (the capability reports *unavailable* / *not-implemented*), the bar still exposes a pause/resume toggle so the button is always actionable, and surfaces a **"Download control failed"** message if a control action does not succeed. |
+| **Actions** | None for the real folder observer. Pause/resume and cancel are not shown because the provider cannot control a browser task. |
+| **Fallback** | When progress is unavailable, the bar shows an indeterminate rail and does not render a guessed percentage. When a temporary file disappears, the bar reports **"Download ended"** because the filesystem cannot prove completion versus cancellation or failure. Provider errors show a degraded health badge and no live progress claim. |
 
-> Traceability: aggregation `src/state/desktopStatusAggregation.ts:264-268`; template `src/features/desktop/templates/DownloadStatusTemplate.tsx:24-99` (always-actionable pause/resume via local `useDownloadPaused` state; control-failed toast).
+> Traceability: aggregation `src/state/desktopStatusAggregation.ts:149-210`; template `src/features/desktop/templates/DownloadStatusTemplate.tsx:27-112` (indeterminate real observation rail; controls only when the state explicitly reports control support).
 
 ### 1.3 Focus
 
@@ -52,12 +52,12 @@ The bar shows an active focus/work session and offers a way to end it.
 | Aspect | Definition |
 |---|---|
 | **Source** | The system Focus Assist / focus session state (real provider) or a mock fallback. |
-| **Display** | A focus label, a session label (for example the profile name and duration), a detail line (for example time remaining), and a stop button. A health badge indicates source quality. |
-| **Expiry** | The focus state is shown while a session is active. On completion the bar surfaces the completion clearly and offers the next action (for example ending or starting another session). |
-| **Actions** | Stop session. |
-| **Fallback** | When the focus provider is unavailable, the health badge reflects the degraded source. If a stop action fails, the bar shows a **"Couldn't stop focus session"** message. |
+| **Display** | A focus label, a session label (for example the profile name and duration), a detail line (for example time remaining), and a health badge. The Stop action appears only when the native observation explicitly reports that control is supported. |
+| **Expiry** | The active focus state remains visible while a session is active. An active-to-inactive transition may show a neutral **"Focus session ended"** card for a bounded window, then the bar returns to the next useful state. |
+| **Actions** | Stop session only while the observation is active and controllable. No action is shown after completion or when the provider is observation-only. |
+| **Fallback** | When the focus provider is unavailable or unsupported, it reports that capability fact and does not invent an active session. If a supported Stop action fails, the bar shows a **"Couldn't stop focus session"** message while retaining the last good active state. |
 
-> Traceability: aggregation `src/state/desktopStatusAggregation.ts:291-321` (real focus + mock/system focus fallback); template `src/features/desktop/templates/FocusStatusTemplate.tsx:24-62`.
+> Traceability: runtime parser/support `src/runtime/system/systemMonitorRuntime.ts`; provider lifecycle and bounded completion `src/providers/impl/real/realFocusProvider.ts`; aggregation `src/state/desktopStatusAggregation.ts`; template `src/features/desktop/templates/FocusStatusTemplate.tsx`.
 
 ### 1.4 Resident (supporting state)
 
@@ -68,6 +68,13 @@ System performance is not one of the three MVP states, but it is the bar's defau
 | **Source** | System performance metrics (CPU, memory, download speed, upload speed). |
 | **Display** | CPU and memory as percentage bars; download/upload as speeds. A health badge shows whether the metrics are **Live**, **Stale**, **Fallback**, or **Unavailable**. |
 | **Expiry** | Resident is the fallback state — it is shown whenever no higher-priority state is active, and it alternates with media when media is active (see §4). |
+
+Resident freshness is tied to the system observation event, not to a second UI
+poller. A native envelope is `Live`; the last bounded sample is labeled
+`Stale` during a transient IPC/polling failure and becomes `Unavailable` after
+9 seconds without a successful sample. Legacy bare snapshots are explicitly
+`Fallback`. When an observation expires, the event bus clears the associated
+system metrics instead of retaining an old live sample.
 | **Actions** | None on the card itself (window-level actions live in settings/tray). |
 | **Fallback** | When the performance source is unavailable, the health badge shows **Unavailable** / **Fallback** so the user is never misled into thinking stale numbers are live. |
 
@@ -94,23 +101,23 @@ Each MVP state must handle six scenarios. **Every scenario below is testable**: 
 
 | # | Scenario | Given | Expected bar behavior |
 |---|---|---|---|
-| D1 | **Normal** | A download is in progress and the provider reports progress. | Shows the item name, progress percentage, detail line, and an active progress bar. Pause/resume and cancel buttons are available. |
+| D1 | **Normal** | A download is in progress and the Windows observer reports an active temporary file. | Shows the active download count, a detail line, an indeterminate progress rail, and a Native health badge. No browser-control buttons are shown. |
 | D2 | **Empty** | No download task exists. | Download is not an active state. The bar does **not** show a download card; it falls back to the next active state, or to resident. |
-| D3 | **Unavailable** | The download provider reports it cannot be controlled (unavailable / not-implemented). | The bar still shows the download card with an actionable pause/resume toggle (so the button is never dead), and the health badge reflects the degraded source. |
-| D4 | **Completion** | A download finishes successfully. | The completion is surfaced promptly for a bounded period, then the bar returns to the next useful state. The download card does not linger indefinitely. |
-| D5 | **Failure** | A download fails, or a pause/resume/cancel action does not succeed. | On action failure the bar shows a **"Download control failed"** message. The card remains readable; the bar does not claim success. |
-| D6 | **Malformed** | The provider reports a download with an out-of-range or non-numeric progress value. | Progress is clamped to a valid range and the bar stays readable. No broken percentage or raw error is shown. |
+| D3 | **Unavailable** | The Downloads directory cannot be read, or the provider reports unsupported monitoring. | The provider reports an unavailable/degraded health fact. The bar does not show invented download activity or controls. |
+| D4 | **Completion** | A temporary download file is replaced by a final file and the observer can confirm the transition. | A bounded **"Download complete"** outcome may be surfaced. If the transition cannot be confirmed, use D5's neutral ended state instead. |
+| D5 | **Failure/unknown ending** | A temporary file disappears without evidence that it became a final file. | The bar shows **"Download ended"** and **"Outcome could not be confirmed"** for a bounded period, then returns to the next useful state. It never claims success or failure. |
+| D6 | **Malformed** | The native event has an unknown status/code, invalid count, invalid timestamp, or non-finite progress. | The runtime drops the event and retains the last safe state; no broken percentage, raw error, or fake live state is shown. |
 
-> Note on D4/D5: the current download source is fixture/mock-driven. Surfacing completion and failure as distinct, bounded outcomes is an MVP requirement; the mock path should be replaced or extended so completion/failure can be exercised during Week 2 testing.
+> Note on D4/D5: the current Windows folder observer can prove activity and an unknown ending. It must not label a disappearing temporary file as successful completion. A future browser-integrated provider may add exact progress, confirmed completion, and controls behind a separate capability contract.
 
 ### 2.3 Focus
 
 | # | Scenario | Given | Expected bar behavior |
 |---|---|---|---|
-| F1 | **Normal** | A focus session is active and the provider reports healthy data. | Shows the focus label, session label (profile + duration), detail (for example time remaining), and a stop button. Health badge reflects source quality. |
+| F1 | **Normal** | A focus session is active and the provider reports healthy, controllable data. | Shows the focus label, session label (profile + duration), detail (for example time remaining), and a stop button. Health badge reflects source quality. |
 | F2 | **Empty** | No focus session is active. | Focus is not an active state. The bar does **not** show a focus card; it falls back to the next active state, or to resident. |
-| F3 | **Unavailable** | The focus provider cannot be reached or reports unsupported. | The health badge shows the degraded/unavailable source. The bar does **not** invent a session. |
-| F4 | **Completion** | The focus session ends. | Completion is surfaced clearly and the bar offers the next relevant action (stop/end). The bar then returns to the next useful state. |
+| F3 | **Unavailable** | The focus provider cannot be reached or reports unsupported. | The capability is marked unavailable/unsupported and the bar does **not** invent a session or Stop action. |
+| F4 | **Completion** | The focus session changes from active to inactive. | A neutral **"Focus session ended"** card is shown for a bounded window without a Stop action, then the bar returns to the next useful state. |
 | F5 | **Failure** | The user presses stop and the session cannot be stopped. | The bar shows a **"Couldn't stop focus session"** message. The last good state remains visible. |
 | F6 | **Malformed** | The provider reports a session with a missing profile name or detail. | Missing profile falls back to a generic "Focus Assist enabled" label; the card stays readable. No raw error or blank label is shown. |
 
@@ -135,10 +142,10 @@ These are the six display-policy rules from the MVP plan ([MVP_LAUNCH_PLAN.md §
 - **Observable behavior:** A finished/failed download is shown long enough to be noticed, but does not stay forever. After the bounded window the bar moves on to the next useful state.
 - **Traceability:** priority loop in `src/state/desktopStatusScheduler.ts:151-159` (download outranks media/resident, so it surfaces promptly); fallback/expiry logic at `:161-182` (returns to resident or next available when download is no longer active).
 
-### Situation 3 — Focus session complete: surface clearly, offer next action
+### Situation 3 — Focus session complete: surface clearly, then return
 
-- **Rule:** When a focus session completes, surface completion clearly and offer the next relevant action.
-- **Observable behavior:** The focus card is shown with a clear completion indication and the **Stop session** action is available. When focus is no longer active, the bar returns to the next useful state.
+- **Rule:** When a focus session ends, surface completion clearly without implying that it can still be stopped.
+- **Observable behavior:** The focus card is shown with a clear completion indication and no Stop action is offered after the session ends. The bounded completion card then expires and the bar returns to the next useful state.
 - **Traceability:** `src/features/desktop/templates/FocusStatusTemplate.tsx:24-62` (stop action + failure toast); focus priority in `src/state/desktopStatusScheduler.ts:36-45` (focus is highest priority, so it surfaces immediately when active).
 
 ### Situation 4 — Media active, no higher priority: show media, alternate with resident
@@ -205,7 +212,7 @@ The scheduler applies these rules, in order, every time the bar re-evaluates (on
 The MVP plan asks which provider paths are production-ready. Current status:
 
 - **Media** — has both a real system-session path and a mock path, with an explicit unavailable state and disabled controls. Closest to production-ready; needs live validation of the real provider and timeline formatting.
-- **Downloads** — currently fixture/mock-driven. The *display* and *control* behavior (pause/resume/cancel, failure toasts) exists, but a real, bounded completion/failure source is **not** yet validated. This is the weakest MVP path.
-- **Focus** — has a real Focus Assist path plus a mock/system fallback and a stop action. Needs live validation of start/stop and completion surfacing.
+- **Downloads** — has a real Windows Downloads-folder observation path with bounded lifecycle states and explicit indeterminate progress. Browser-matrix validation, clean-checkout packaging evidence, and any future browser-integrated controls remain open.
+- **Focus** — has a real Focus Assist path with explicit capability/error facts, observation-only fallback behavior, and a bounded completion card. Needs live validation of OS-version behavior, start/stop, and completion surfacing.
 
 These notes are input for Week 2, where each rule above gets focused tests and a manual walkthrough against this matrix.

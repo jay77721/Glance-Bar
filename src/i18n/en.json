@@ -1,9 +1,7 @@
 {
   "common": {
     "enabled": "Enabled",
-    "disabled": "Disabled",
-    "copy": "Copy",
-    "copied": "Copied"
+    "disabled": "Disabled"
   },
   "shell": {
     "ariaLabel": "Cober Windows Status Center"
@@ -43,9 +41,9 @@
       "eyebrow": "Focus"
     },
     "notification": {
-     "label": "Notification",
-     "description": "Shows the latest notification from a foreground app.",
-     "eyebrow": "Notification"
+      "label": "Notification",
+      "description": "Shows the latest notification from a foreground app.",
+      "eyebrow": "Notification"
     },
     "developer": {
       "label": "Developer",
@@ -59,7 +57,8 @@
     "memory": "Memory",
     "download": "Download",
     "upload": "Upload",
-    "usageRate": "{{label}} usage {{value}}%"
+    "usageRate": "{{label}} usage {{value}}%",
+    "usageUnavailable": "{{label}} usage unavailable"
   },
   "states": {
     "resident": {
@@ -95,11 +94,11 @@
       "detail": "12 min remaining"
     },
     "notification": {
-     "title": "New message",
-     "subtitle": "Notification",
-     "app": "Cober",
-     "sender": "Mock Provider",
-     "message": "npm run qa passed"
+      "title": "New message",
+      "subtitle": "Notification",
+      "app": "Cober",
+      "sender": "Mock Provider",
+      "message": "npm run qa passed"
     },
     "developer": {
       "title": "Developer Environment",
@@ -117,7 +116,8 @@
     "sections": {
       "windowBehavior": "Window Behavior",
       "statusTemplates": "Status Templates",
-      "quickActions": "Quick Controls"
+      "quickActions": "Quick Controls",
+      "diagnostics": "Diagnostics"
     },
     "toggles": {
       "alwaysFloat": {
@@ -140,9 +140,7 @@
       },
       "autostart": {
         "title": "Start with Windows",
-        "description": "Automatically launch the status center on system startup.",
-        "activeLabel": "Enabled",
-        "inactiveLabel": "Disabled"
+        "description": "Automatically launch the status center on system startup."
       }
     },
     "actions": {
@@ -166,6 +164,21 @@
       "stopped": "Stopped",
       "attentionTitle": "Needs Attention",
       "showAll": "Show All Providers"
+    },
+    "diagnostics": {
+      "title": "Privacy-safe Diagnostics",
+      "description": "Share these bounded facts when reporting a problem. Private payloads are excluded.",
+      "appVersion": "App version",
+      "platform": "Platform",
+      "runtime": "Runtime",
+      "generatedAt": "Generated",
+      "providers": "Provider observations",
+      "lastError": "Last error code",
+      "lastChecked": "Last checked",
+      "separator": " · ",
+      "none": "None",
+      "unknown": "Unknown",
+      "noProviders": "No providers registered"
     }
   },
   "aggregation": {
@@ -182,6 +195,8 @@
     "focusMode": "Focus Mode",
     "systemStatus": "System Status",
     "focusModeEnabled": "Focus mode enabled",
+    "focusSessionEnded": "Focus session ended",
+    "focusSessionEndedDetail": "The session is no longer active",
     "doNotDisturb": "Do not disturb",
     "profileModeEnabled": "{{profile}} mode enabled",
     "focusAssistEnabled": "Focus Assist enabled"
@@ -197,10 +212,10 @@
     "mock": "Mock"
   },
   "media": {
+    "progressUnknown": "Media timeline unavailable",
     "previous": "Previous",
     "play": "Play",
     "pause": "Pause",
-    "playPause": "Play/Pause",
     "next": "Next",
     "positionLabel": "Playback position",
     "unavailable": {
@@ -209,7 +224,6 @@
     "controlFailed": "Couldn't control playback"
   },
   "clipboard": {
-    "copyToClipboard": "Copy to clipboard",
     "openInBrowser": "Open in browser",
     "openFailed": "Couldn't open in browser"
   },
@@ -225,7 +239,8 @@
     "pause": "Pause download",
     "resume": "Resume download",
     "cancel": "Cancel download",
-    "controlFailed": "Download control failed"
+    "controlFailed": "Download control failed",
+    "progressUnknown": "Download progress unavailable"
   },
   "update": {
     "installNow": "Install now",
@@ -234,13 +249,6 @@
   "notification": {
     "dismiss": "Dismiss notification",
     "dismissFailed": "Couldn't dismiss notification"
-  },
-  "git": {
-    "branch": "Branch",
-    "modified": "{count} modified",
-    "noRepo": "Not a git repository",
-    "noGitCli": "git CLI not found",
-    "unavailable": "Git status unavailable"
   },
   "developer": {
     "eyebrow": "Developer",

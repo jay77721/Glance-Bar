@@ -1,6 +1,6 @@
 // Framework barrel — system split
-export * from './systemPerformanceRuntime';
-export * from './mediaControlRuntime';
+export * from "./systemPerformanceRuntime";
+export * from "./mediaControlRuntime";
 // systemMonitorRuntime shares CLIPBOARD_CHANGED_EVENT with mediaControlRuntime —
 // re-export its named exports explicitly to avoid a duplicate-export collision.
 export {
@@ -12,9 +12,12 @@ export {
   type MediaSessionChangedPayload,
   type NotificationSummary,
   getFocusAssistState,
+  getFocusAssistMonitorSupport,
   getNotificationSummary,
   onClipboardChanged,
   onFocusAssistChanged,
   onMediaSessionChanged,
   onNotificationsChanged,
-} from './systemMonitorRuntime';
+  parseFocusAssistState,
+  parseMediaSessionChangedPayload,
+} from "./systemMonitorRuntime";
