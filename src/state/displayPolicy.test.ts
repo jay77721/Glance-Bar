@@ -65,7 +65,7 @@ describe("displayPolicy", () => {
       const decision = scheduleDesktopStatus({
         now,
         preferredKind: "media",
-        preferredUntil: now - 10_000,
+        preferredUntil: now + 10_000,
         activeKinds: ["focus", "update"],
         availableKinds: [...available, "update"],
       });
@@ -81,7 +81,7 @@ describe("displayPolicy", () => {
       const decision = scheduleDesktopStatus({
         now,
         preferredKind: "media",
-        preferredUntil: now - 10_000,
+        preferredUntil: now + 10_000,
         activeKinds: ["media", "focus"],
         availableKinds: available,
         previousKind: "media",
@@ -94,29 +94,23 @@ describe("displayPolicy", () => {
       assert.equal(decision.changed, false);
     });
 
-    it("should keep the pin at exactly the 80s boundary but release 1ms past it", () => {
-      // The runtime sets preferredUntil = now + 20s; the scheduler treats
-      // anything within 20s * 4 = 80s as still pinned (isWithinWindow is
-      // inclusive of the far edge).
-      const pinned = scheduleDesktopStatus({
-        now,
-        preferredKind: "media",
-        preferredUntil: now - DESKTOP_STATUS_PREFERRED_WINDOW_MS * 4,
-        activeKinds: ["focus"],
-        availableKinds: available,
-      });
-      assert.equal(pinned.kind, "media");
-      assert.equal(pinned.reason, "preferred");
-
-      const expired = scheduleDesktopStatus({
-        now,
-        preferredKind: "media",
-        preferredUntil: now - DESKTOP_STATUS_PREFERRED_WINDOW_MS * 4 - 1,
-        activeKinds: ["focus"],
-        availableKinds: available,
-      });
-      assert.equal(expired.kind, "focus");
-      assert.equal(expired.reason, "priority");
+    it("keeps the pin until its absolute deadline even when media would alternate", () => {
+      const until = now + DESKTOP_STATUS_PREFERRED_WINDOW_MS;
+      const input = {
+        preferredKind: "media" as const,
+        preferredUntil: until,
+        activeKinds: ["media" as const],
+        availableKinds: ["resident" as const, "media" as const],
+        previousKind: "media" as const,
+        previousChangedAt: now,
+      };
+      assert.equal(scheduleDesktopStatus({ ...input, now: until - 1 }).reason, "preferred");
+      assert.equal(scheduleDesktopStatus({ ...input, now: until - 1 }).kind, "media");
+      assert.equal(scheduleDesktopStatus({ ...input, now: until }).kind, "resident");
+      assert.equal(
+        scheduleDesktopStatus({ ...input, now: until, preferredUntil: Infinity }).reason,
+        "priority",
+      );
     });
 
     it("should ignore a preferred kind that is not in the available set", () => {
@@ -125,7 +119,7 @@ describe("displayPolicy", () => {
       const decision = scheduleDesktopStatus({
         now,
         preferredKind: "download",
-        preferredUntil: now - 10_000,
+        preferredUntil: now + 10_000,
         activeKinds: ["focus", "media"],
         availableKinds: available,
       });

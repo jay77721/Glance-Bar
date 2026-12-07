@@ -541,6 +541,7 @@ button {
   }
 
   .product-status-media-time {
+    margin-inline-start: auto;
     color: #5f6f88;
     font-size: 10.5px;
     font-weight: 680;
@@ -880,17 +881,6 @@ button {
     }
   }
 
-  .product-status-clipboard-text {
-    color: #0f172a;
-    font-size: 11px;
-    font-weight: 640;
-    line-height: 1.2;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-  }
-
   /* ---- Win11 Settings Panel (matches SettingsPanel.tsx) ---- */
 
   @keyframes win11-panel-enter {
@@ -902,6 +892,16 @@ button {
       opacity: 1;
       transform: translateY(0);
     }
+  }
+
+  .product-status-window[data-settings-open] {
+    align-content: start;
+    justify-items: center;
+  }
+
+  .product-status-window[data-settings-open] .product-status-center {
+    width: min(303px, 100%);
+    height: 64px;
   }
 
   /* ── Panel shell ── */
@@ -922,9 +922,9 @@ button {
 
     position: absolute;
     right: 8px;
-    top: 82px;
-    width: 364px;
-    max-height: calc(100vh - 100px);
+    top: 72px;
+    width: min(364px, calc(100vw - 16px));
+    max-height: calc(100vh - 80px);
     display: flex;
     flex-direction: column;
     border: 1px solid rgba(0, 0, 0, 0.04);
@@ -945,6 +945,13 @@ button {
       system-ui,
       -apple-system,
       sans-serif;
+  }
+
+  @media (max-height: 300px) {
+    .product-status-window[data-settings-open] .win11-settings-panel {
+      top: 4px;
+      max-height: calc(100vh - 8px);
+    }
   }
 
   /* ── Header ── */
@@ -1102,6 +1109,12 @@ button {
     white-space: nowrap;
   }
 
+  .win11-setting-feedback {
+    color: var(--win11-text);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
   .win11-setting-action {
     flex-shrink: 0;
     display: flex;
@@ -1168,11 +1181,16 @@ button {
     pointer-events: none;
   }
 
-  .win11-toggle:hover {
+  .win11-toggle:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  .win11-toggle:enabled:hover {
     border-color: #606060;
   }
 
-  .win11-toggle:hover .win11-toggle-thumb {
+  .win11-toggle:enabled:hover .win11-toggle-thumb {
     width: 12px;
     height: 12px;
   }

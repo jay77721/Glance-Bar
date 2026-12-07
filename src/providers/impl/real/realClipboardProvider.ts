@@ -11,27 +11,22 @@ const PROVIDER_ID = "real-clipboard-provider";
 const CLIPBOARD_DISPLAY_WINDOW_MS = 5_000;
 
 function clipboardPayloadToEvent(payload: ClipboardChangedPayload): HubEvent {
-  const createdAt = payload.copiedAt || Date.now();
+  const createdAt = payload.copiedAt;
 
   return {
-    id: `${PROVIDER_ID}-clipboard-${createdAt}`,
+    id: `${PROVIDER_ID}-observation`,
     type: "clipboard",
     source: "clipboard",
     createdAt,
     expiresAt: createdAt + CLIPBOARD_DISPLAY_WINDOW_MS,
     payload: {
-      text: payload.text,
-      sourceApp: payload.sourceApp,
       copiedAt: payload.copiedAt,
     },
   };
 }
 
 export function createRealClipboardProvider(): HubProvider {
-  // Deduplicate consecutive polling emissions of the same clipboard content.
-  // When the same text is copied again (after copying something else in between),
-  // the event IS emitted — each copy operation is a distinct user action.
-  let lastEmittedText: string | undefined;
+  let generation = 0;
   let unlisten: (() => void) | undefined;
 
   const metadata: HubProviderMetadata = {
@@ -51,23 +46,25 @@ export function createRealClipboardProvider(): HubProvider {
     capabilities,
 
     start(handle) {
+      const current = ++generation;
+      let lastCopiedAt = 0;
       onClipboardChanged((payload) => {
-        // Skip consecutive polling duplicates (same text read twice in a row)
-        if (payload.text === lastEmittedText) {
-          return;
+        if (current === generation && payload.copiedAt > lastCopiedAt) {
+          lastCopiedAt = payload.copiedAt;
+          handle.emit([clipboardPayloadToEvent(payload)]);
         }
-        lastEmittedText = payload.text;
-        handle.emit([clipboardPayloadToEvent(payload)]);
       })
-        .then((unlistenFn) => {
-          unlisten = unlistenFn;
+        .then((detach) => {
+          if (current === generation) unlisten = detach;
+          else detach();
         })
         .catch(() => {
-          handle.markDegraded();
+          if (current === generation) handle.markDegraded();
         });
     },
 
     stop() {
+      generation++;
       unlisten?.();
       unlisten = undefined;
     },

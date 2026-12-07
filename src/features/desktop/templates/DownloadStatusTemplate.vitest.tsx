@@ -46,7 +46,7 @@ describe("DownloadStatusTemplate", () => {
     expect(progressBar).toHaveAttribute("aria-label", "Download progress unavailable");
     expect(screen.queryByText("0%")).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.getByText("Native")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Native" })).toBeInTheDocument();
   });
 
   it("shows the source health indicator", () => {
@@ -54,7 +54,7 @@ describe("DownloadStatusTemplate", () => {
     render(<DownloadStatusTemplate state={state} />);
 
     // quality: "mock" → translates to "Mock" in English
-    expect(screen.getByText("Mock")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Mock" })).toBeInTheDocument();
   });
 
   it("clamps progress bar fill width between 12% and 100%", () => {

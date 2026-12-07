@@ -25,7 +25,11 @@ export type StatusCenterMenuActionPayload = {
   checked?: boolean;
 };
 
-export type StatusCenterSettingsPayload = DesktopStatusPreferencesPayload;
+export type WindowPolicySupport = { alwaysFloat: boolean; avoidFullscreen: boolean };
+
+export type StatusCenterSettingsPayload = DesktopStatusPreferencesPayload & {
+  windowPolicy?: WindowPolicySupport;
+};
 
 export function parseStatusCenterMenuActionPayload(
   value: unknown,
@@ -53,7 +57,18 @@ export function parseStatusCenterSettingsPayload(
   }
 
   const preferences = value.preferences;
+  const policy = value.windowPolicy;
   return {
+    ...(isRecord(policy) &&
+    typeof policy.alwaysFloat === "boolean" &&
+    typeof policy.avoidFullscreen === "boolean"
+      ? {
+          windowPolicy: {
+            alwaysFloat: policy.alwaysFloat,
+            avoidFullscreen: policy.avoidFullscreen,
+          },
+        }
+      : {}),
     preferences: {
       alwaysFloat: preferences.alwaysFloat,
       avoidFullscreen: preferences.avoidFullscreen,
@@ -77,6 +92,35 @@ export async function listenStatusCenterSettings(
 
     await handler(payload, event);
   });
+}
+
+/** Listen on the same main webview label used by Rust's emit_to. */
+export async function listenStatusCenterSettingsVisibility(
+  handler: (open: boolean) => void,
+): Promise<UnlistenFn> {
+  const target = { target: "main" };
+  const offOpen = await listen(
+    "status-center://open-settings",
+    ({ payload }) => {
+      if (
+        isRecord(payload) &&
+        (payload.source === "tray" || payload.source === "menu" || payload.source === "invoke")
+      ) {
+        handler(true);
+      }
+    },
+    target,
+  );
+  try {
+    const offClose = await listen("status-center://settings-closed", () => handler(false), target);
+    return () => {
+      offOpen();
+      offClose();
+    };
+  } catch (error) {
+    offOpen();
+    throw error;
+  }
 }
 
 function isStatusCenterMenuAction(value: unknown): value is StatusCenterMenuAction {

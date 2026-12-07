@@ -1,0 +1,85 @@
+name: Installed macOS download-card validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["mac-download-preview/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  installed-card:
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      TARGET: aarch64-apple-darwin
+      ARCHIVE: Glance-Bar-arm64-downloads-validation.app.zip
+      GLANCE_CHROMIUM: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+      GLANCE_FIREFOX: /Applications/Firefox.app/Contents/MacOS/firefox
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the Apple Silicon desktop and UI observer
+        run: |
+          test "$(uname -m)" = arm64
+          test -x "$GLANCE_CHROMIUM"
+          test -x "$GLANCE_FIREFOX"
+          xcrun swiftc -parse-as-library -typecheck scripts/observe-macos-download-card.swift
+          xcrun swiftc -typecheck scripts/observe-installed-macos-app.swift
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Build the opt-in validation app
+        run: npm run tauri -- build --target "$TARGET" --bundles app --features macos-downloads-validation -- --locked
+      - name: Archive the ad-hoc signed validation build
+        run: |
+          set -euo pipefail
+          app="src-tauri/target/$TARGET/release/bundle/macos/Glance Bar.app"
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          mkdir -p output/package
+          ditto -c -k --keepParent "$app" "output/package/$ARCHIVE"
+          cd output/package
+          shasum -a 256 "$ARCHIVE" > SHA256SUMS
+          echo "$GITHUB_SHA" > commit.txt
+          echo macos-downloads-validation > feature.txt
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        id: package
+        with:
+          name: macos-arm64-downloads-validation-${{ github.sha }}-attempt${{ github.run_attempt }}
+          path: output/package/
+          if-no-files-found: error
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.package.outputs.artifact-id }}
+          merge-multiple: true
+          path: output/downloaded
+      - name: Verify and install the downloaded app and observe its browser cards
+        shell: bash
+        env:
+          MAC_DOWNLOADS_VALIDATION: "1"
+        run: |
+          set -euo pipefail
+          (
+            cd output/downloaded
+            test "$(cat commit.txt)" = "$GITHUB_SHA"
+            test "$(cat feature.txt)" = macos-downloads-validation
+            cmp SHA256SUMS ../package/SHA256SUMS
+            shasum -a 256 --check SHA256SUMS
+          )
+          bash scripts/smoke-package-macOS.sh "output/downloaded/$ARCHIVE" 2>&1 | tee output/installed-card.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-installed-download-card-${{ github.sha }}-attempt${{ github.run_attempt }}
+          path: output/installed-card.log
+          if-no-files-found: warn

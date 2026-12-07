@@ -6,6 +6,11 @@ mod tray;
 mod types;
 mod window;
 
+#[cfg(all(target_os = "macos", feature = "macos-window-check"))]
+#[doc(hidden)]
+#[path = "../examples/support/macos_window_check.rs"]
+pub mod macos_window_check;
+
 pub use crate::types::*;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,10 +18,10 @@ use std::sync::{Arc, Mutex};
 use tauri::menu::{CheckMenuItemBuilder, MenuBuilder};
 use tauri::{Emitter, Manager, WindowEvent};
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_os = "linux")))]
 use tauri_plugin_autostart::MacosLauncher;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use tauri_plugin_global_shortcut::ShortcutState;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 // ---------------------------------------------------------------------------
 // Constants (kept in lib.rs as crate-wide singletons).
@@ -70,12 +75,22 @@ fn create_status_center_menu<R: tauri::Runtime>(
     let labels = crate::tray::status_center_menu_labels(AppLanguage::from_stored(
         preferences.language.as_deref(),
     ));
+    #[cfg(target_os = "linux")]
+    let window_policy =
+        crate::window::linux::policy_support(app.get_webview_window(STATUS_WINDOW_LABEL).as_ref());
+    #[cfg(not(target_os = "linux"))]
+    let window_policy = WindowPolicySupport {
+        always_float: true,
+        avoid_fullscreen: true,
+    };
     let always_float = CheckMenuItemBuilder::with_id(MENU_ALWAYS_FLOAT, labels.always_float)
-        .checked(preferences.always_float)
+        .enabled(window_policy.always_float)
+        .checked(window_policy.always_float && preferences.always_float)
         .build(app)?;
     let avoid_fullscreen =
         CheckMenuItemBuilder::with_id(MENU_AVOID_FULLSCREEN, labels.avoid_fullscreen)
-            .checked(preferences.avoid_fullscreen)
+            .enabled(window_policy.avoid_fullscreen)
+            .checked(window_policy.avoid_fullscreen && preferences.avoid_fullscreen)
             .build(app)?;
     let lock_position = CheckMenuItemBuilder::with_id(MENU_LOCK_POSITION, labels.lock_position)
         .checked(preferences.lock_position)
@@ -94,6 +109,7 @@ fn create_status_center_menu<R: tauri::Runtime>(
         .build()?;
 
     Ok(StatusCenterMenuItems {
+        window_policy,
         menu,
         always_float,
         avoid_fullscreen,
@@ -156,17 +172,52 @@ fn emit_status_center_action<R: tauri::Runtime>(
     );
 }
 
-fn request_open_settings<R: tauri::Runtime>(app: &tauri::AppHandle<R>, source: &'static str) {
+fn request_open_settings<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    source: &'static str,
+) -> Result<(), String> {
+    let window = app
+        .get_webview_window(STATUS_WINDOW_LABEL)
+        .ok_or_else(|| "status center window not found".to_string())?;
     reveal_status_center_window(app);
+    crate::commands::window::expand_settings_window(
+        &window,
+        &app.state::<SharedDesktopProductState<R>>(),
+    )?;
     emit_open_settings_requested(app, source);
     emit_status_center_action(app, "open-settings", None);
+    Ok(())
 }
 
-fn handle_status_center_menu_event<R: tauri::Runtime>(
+fn close_status_center_settings<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
-    state: &SharedDesktopProductState<R>,
+) -> Result<(), String> {
+    let window = app
+        .get_webview_window(STATUS_WINDOW_LABEL)
+        .ok_or_else(|| "status center window not found".to_string())?;
+    if crate::commands::window::restore_compact_window(
+        &window,
+        &app.state::<SharedDesktopProductState<R>>(),
+    )? {
+        let _ = app.emit_to(STATUS_WINDOW_LABEL, "status-center://settings-closed", ());
+    }
+    Ok(())
+}
+
+fn handle_status_center_menu_event(
+    app: &tauri::AppHandle,
+    state: &SharedDesktopProductState<tauri::Wry>,
     id: &str,
 ) {
+    if id == MENU_OPEN_SETTINGS || id == crate::tray::TRAY_MENU_OPEN_SETTINGS {
+        let source = if id == MENU_OPEN_SETTINGS {
+            "menu"
+        } else {
+            "tray"
+        };
+        let _ = request_open_settings(app, source);
+        return;
+    }
     if id == MENU_RESET_POSITION {
         if let Some(window) = app.get_webview_window(STATUS_WINDOW_LABEL) {
             let _ = crate::commands::window::reset_status_window_position_for_window(
@@ -184,33 +235,30 @@ fn handle_status_center_menu_event<R: tauri::Runtime>(
 
     match id {
         crate::tray::TRAY_MENU_SHOW_STATUS_CENTER => reveal_status_center_window(app),
-        crate::tray::TRAY_MENU_OPEN_SETTINGS => request_open_settings(app, "tray"),
         MENU_REFRESH_DATA => emit_status_center_action(app, "refresh-data", None),
-        MENU_ALWAYS_FLOAT => {
-            state.preferences.always_float = !state.preferences.always_float;
+        MENU_ALWAYS_FLOAT | MENU_AVOID_FULLSCREEN => {
+            let mut next = state.preferences.clone();
+            let (action, checked) = if id == MENU_ALWAYS_FLOAT {
+                next.always_float = !next.always_float;
+                ("toggle-always-float", next.always_float)
+            } else {
+                next.avoid_fullscreen = !next.avoid_fullscreen;
+                ("toggle-avoid-fullscreen", next.avoid_fullscreen)
+            };
+            if let Err(error) = crate::commands::window::apply_overlay_preferences(app, &next) {
+                log::warn!("Could not apply native overlay preference: {error}");
+                if let Some(menu_items) = &state.menu_items {
+                    crate::preferences::apply_preference_menu_state(menu_items, &state.preferences);
+                }
+                return;
+            }
+            state.preferences = next;
             preferences_changed = true;
             if let Some(menu_items) = &state.menu_items {
                 crate::preferences::apply_preference_menu_state(menu_items, &state.preferences);
             }
             emit_status_center_settings(app, &state.preferences);
-            emit_status_center_action(
-                app,
-                "toggle-always-float",
-                Some(state.preferences.always_float),
-            );
-        }
-        MENU_AVOID_FULLSCREEN => {
-            state.preferences.avoid_fullscreen = !state.preferences.avoid_fullscreen;
-            preferences_changed = true;
-            if let Some(menu_items) = &state.menu_items {
-                crate::preferences::apply_preference_menu_state(menu_items, &state.preferences);
-            }
-            emit_status_center_settings(app, &state.preferences);
-            emit_status_center_action(
-                app,
-                "toggle-avoid-fullscreen",
-                Some(state.preferences.avoid_fullscreen),
-            );
+            emit_status_center_action(app, action, Some(checked));
         }
         MENU_LOCK_POSITION => {
             state.preferences.lock_position = !state.preferences.lock_position;
@@ -225,7 +273,6 @@ fn handle_status_center_menu_event<R: tauri::Runtime>(
                 Some(state.preferences.lock_position),
             );
         }
-        MENU_OPEN_SETTINGS => request_open_settings(app, "menu"),
         MENU_QUIT => {
             emit_status_center_action(app, "quit", None);
             if let Some(shutdown) = app.try_state::<Arc<AtomicBool>>() {
@@ -252,6 +299,7 @@ fn reveal_status_center_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 
 fn hide_status_center_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(window) = app.get_webview_window(STATUS_WINDOW_LABEL) {
+        let _ = close_status_center_settings(app);
         let _ = window.hide();
     }
 }
@@ -262,7 +310,7 @@ fn toggle_status_center_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         let is_minimized = window.is_minimized().unwrap_or(false);
 
         if is_visible && !is_minimized {
-            let _ = window.hide();
+            hide_status_center_window(app);
             return;
         }
     }
@@ -273,8 +321,33 @@ fn toggle_status_center_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 // ---------------------------------------------------------------------------
 // Application entry point.
 // ---------------------------------------------------------------------------
+fn app_context() -> tauri::Context<tauri::Wry> {
+    // The macOS macro embeds one Info.plist symbol per binary. Both entry
+    // points need a fresh Context but must share the same macro expansion.
+    tauri::generate_context!()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = app_context();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let context = {
+        let mut context = context;
+        // Login registrations pass this flag. Set visibility before creating
+        // the native window so login never flashes an empty WebView.
+        if std::env::args_os().skip(1).any(|arg| arg == "--minimized") {
+            if let Some(window) = context
+                .config_mut()
+                .app
+                .windows
+                .iter_mut()
+                .find(|window| window.label == STATUS_WINDOW_LABEL)
+            {
+                window.visible = false;
+            }
+        }
+        context
+    };
     let desktop_product_state: SharedDesktopProductState<tauri::Wry> =
         Arc::new(Mutex::new(DesktopProductState::default()));
     let setup_state = Arc::clone(&desktop_product_state);
@@ -296,28 +369,55 @@ pub fn run() {
             app.handle().plugin(tauri_plugin_opener::init())?;
 
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            app.handle().plugin(
-                tauri_plugin_global_shortcut::Builder::new()
-                    .with_shortcut(GLOBAL_SHORTCUT_RECALL)?
-                    .with_handler(|app, shortcut, event| {
-                        if event.state == ShortcutState::Pressed
-                            && shortcut
-                                .to_string()
-                                .eq_ignore_ascii_case(GLOBAL_SHORTCUT_RECALL)
-                        {
-                            reveal_status_center_window(app);
-                        }
-                    })
-                    .build(),
-            )?;
+            {
+                app.handle()
+                    .plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
+                let registration =
+                    app.global_shortcut()
+                        .on_shortcut(GLOBAL_SHORTCUT_RECALL, |app, _, event| {
+                            if event.state == ShortcutState::Pressed {
+                                reveal_status_center_window(app);
+                            }
+                        });
+                #[cfg(target_os = "linux")]
+                if registration.is_err() {
+                    // A session can reserve the chord or have no Space mapping.
+                    // The window and its tray remain usable in that session.
+                    log::warn!("The global recall shortcut is unavailable in this desktop session");
+                }
+                #[cfg(not(target_os = "linux"))]
+                registration?;
+            }
 
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "linux")))]
             app.handle().plugin(tauri_plugin_autostart::init(
                 MacosLauncher::LaunchAgent,
                 Some(vec!["--minimized"]),
             ))?;
 
-            let preferences = crate::preferences::load_status_center_preferences(app.handle());
+            let mut preferences = crate::preferences::load_status_center_preferences(app.handle());
+            let status_window = app.get_webview_window(STATUS_WINDOW_LABEL);
+            if let Some(window) = status_window.as_ref() {
+                let restored = crate::commands::window::restore_status_window_position_for_window(
+                    window,
+                    preferences.window_position.as_ref(),
+                );
+                match (restored, preferences.window_position.as_mut()) {
+                    (Ok(Some(position)), Some(saved)) if position != *saved => {
+                        *saved = position;
+                        if let Err(error) = crate::preferences::persist_status_center_preferences(
+                            app.handle(),
+                            &preferences,
+                        ) {
+                            log::warn!("Could not save recovered status window position: {error}");
+                        }
+                    }
+                    (Err(error), _) => {
+                        log::warn!("Could not restore status window position: {error}")
+                    }
+                    _ => {}
+                }
+            }
             let menu_items = create_status_center_menu(app.handle(), &preferences)?;
             crate::tray::attach_tray(app.handle(), &preferences, toggle_status_center_window)?;
 
@@ -326,12 +426,13 @@ pub fn run() {
                 state.menu_items = Some(menu_items);
             }
 
-            if let Some(window) = app.get_webview_window(STATUS_WINDOW_LABEL) {
+            if let Some(window) = status_window {
                 crate::commands::window::disable_dwm_window_shadow(&window, shadow_shutdown);
-                let _ = crate::commands::window::restore_status_window_position_for_window(
-                    &window,
-                    preferences.window_position.as_ref(),
-                );
+                if let Err(error) =
+                    crate::commands::window::apply_overlay_preferences(app.handle(), &preferences)
+                {
+                    log::warn!("Could not restore native overlay preference: {error}");
+                }
 
                 let app_handle = app.handle().clone();
                 window.on_window_event(move |event| {
@@ -374,9 +475,9 @@ pub fn run() {
             commands::window::set_status_center_preferences,
             commands::window::show_status_center_window,
             commands::window::open_status_center_settings,
+            commands::window::is_status_center_settings_open,
+            commands::window::close_status_center_settings,
             commands::window::quit_status_center,
-            commands::clipboard::open_url_in_browser,
-            commands::clipboard::get_clipboard_content,
             commands::clipboard::set_clipboard_content,
             commands::media::media_control,
             commands::focus::get_focus_assist_state,
@@ -388,9 +489,17 @@ pub fn run() {
             commands::system::install_update,
             commands::system::dismiss_notification,
             commands::system::get_download_state,
-            commands::system::get_autostart_enabled,
-            commands::system::set_autostart_enabled
+            commands::autostart::get_autostart_enabled,
+            commands::autostart::set_autostart_enabled
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while building tauri application")
+        .run(|_app, _event| {
+            // Finder and the Dock send reopen to the existing process. The
+            // menu bar status item can count as a visible AppKit window.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                reveal_status_center_window(_app);
+            }
+        });
 }

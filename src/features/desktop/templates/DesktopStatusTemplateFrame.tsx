@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 type DesktopStatusTemplateFrameProps = {
   eyebrow: string;
   title: string;
-  subtitle: string;
+  subtitle?: string;
   meta?: ReactNode;
   children?: ReactNode;
 };
@@ -20,7 +20,7 @@ export function DesktopStatusTemplateFrame({
       <div className="product-status-state-copy">
         <span className="product-status-state-eyebrow">{eyebrow}</span>
         <strong>{title}</strong>
-        <span>{subtitle}</span>
+        {subtitle && <span>{subtitle}</span>}
       </div>
       <div className="product-status-state-body">
         {meta ? <div className="product-status-template-meta">{meta}</div> : null}

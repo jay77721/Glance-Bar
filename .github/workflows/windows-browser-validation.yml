@@ -1,0 +1,57 @@
+name: Frozen Windows browser download validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["validation/windows-browser/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  downloads:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, msedge, firefox]
+        timing: [after-launch]
+        outcome: [complete]
+        include:
+          - browser: firefox
+            timing: at-launch
+            outcome: complete
+          - browser: chrome
+            timing: after-launch
+            outcome: cancel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Download the frozen RC1 installer and identity manifest
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46658775729
+          artifact-ids: 15492654951
+          merge-multiple: true
+          path: output/downloaded-candidate
+      - name: Observe the installed RC1 with two real browser transfers
+        env:
+          GLANCE_DOWNLOAD_OUTCOME: ${{ matrix.outcome }}
+        shell: pwsh
+        run: |
+          ./scripts/windows-installer-smoke.ps1 -CandidateCommit 'f4a97300772e336dc0f92eacdfcbd1ca90839713' -InstallerName 'Glance Bar_1.0.0_x64-setup.exe' -InstallerSha256 '5045EBF4D3A41ABAD52A1E01AD301D7F68B20F19EABC2608D1048AE0ECB5A287' -DownloadBrowser '${{ matrix.browser }}' -DownloadTiming '${{ matrix.timing }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc1-browser-${{ matrix.browser }}${{ matrix.timing == 'at-launch' && '-at-launch' || '' }}${{ matrix.outcome == 'cancel' && '-canceled' || '' }}-${{ github.run_attempt }}
+          path: |
+            output/windows-installer-smoke.txt
+            output/windows-browser-*.json
+          if-no-files-found: warn

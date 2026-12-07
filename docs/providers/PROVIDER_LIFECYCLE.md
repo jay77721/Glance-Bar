@@ -15,3 +15,5 @@ Registered -> Started -> Publishing -> Paused -> Stopped
 - `Failed`: execution cannot continue without recovery.
 
 Health remains independent: a provider can be `Started` and `Degraded`, or `Stopped` and `Unhealthy`. Lifecycle transitions are idempotent at the provider and manager boundaries.
+
+The download provider stays `Publishing` when its folder read fails. Its health becomes `Degraded` after a permission error, read failure or missing initial snapshot. A later valid observation restores `Healthy` when the change listener is connected. An unsupported source reports its capability separately.

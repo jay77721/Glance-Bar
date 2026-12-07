@@ -27,7 +27,7 @@ describe("ResidentStatusTemplate", () => {
     const state = mockResidentState({ sourceStatus: { quality: "live" } });
     render(<ResidentStatusTemplate state={state} />);
 
-    expect(screen.getByText("Live")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Live" })).toBeInTheDocument();
   });
 
   it("falls back to Fallback label when quality is undefined", () => {
@@ -71,7 +71,7 @@ describe("ResidentStatusTemplate", () => {
     render(<ResidentStatusTemplate state={state} />);
 
     // The honest source chip stays.
-    expect(screen.getByText("Unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Unavailable" })).toBeInTheDocument();
     // Labels stay; concrete placeholder numbers must not.
     expect(screen.getByText("CPU")).toBeInTheDocument();
     expect(screen.queryByText("42%")).not.toBeInTheDocument();
@@ -127,7 +127,7 @@ describe("ResidentStatusTemplate", () => {
     const state = mockResidentState({ sourceStatus: { quality: "stale" } });
     render(<ResidentStatusTemplate state={state} />);
 
-    expect(screen.getByText("Stale")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Stale" })).toBeInTheDocument();
     expect(screen.getByText("42%")).toBeInTheDocument();
     expect(screen.getByText("61%")).toBeInTheDocument();
     expect(screen.getByText("2.3 MB/s")).toBeInTheDocument();

@@ -2,6 +2,7 @@
 import i18n from "@/i18n";
 
 import type {
+  DesktopResidentState,
   DesktopStatusKind,
   DesktopStatusStateMap,
   DesktopStatusTemplateDescriptor,
@@ -91,18 +92,24 @@ export function createSystemPerformanceMetricSnapshot(snapshot: {
   ];
 }
 
+export function createDesktopResidentState(
+  metrics: SystemPerformanceMetric[],
+): DesktopResidentState {
+  return {
+    kind: "resident",
+    title: i18n.t("states.resident.title"),
+    subtitle: i18n.t("states.resident.subtitle"),
+    source: "system",
+    metrics: metrics.map((metric) => ({ ...metric })),
+  };
+}
+
 export function createDesktopStatusStateTemplates(
   metrics: SystemPerformanceMetric[],
 ): DesktopStatusStateMap {
   const t = i18n.t.bind(i18n);
   return {
-    resident: {
-      kind: "resident",
-      title: t("states.resident.title"),
-      subtitle: t("states.resident.subtitle"),
-      source: "system",
-      metrics: metrics.map((metric) => ({ ...metric })),
-    },
+    resident: createDesktopResidentState(metrics),
     media: {
       kind: "media",
       title: t("states.media.title"),
@@ -135,10 +142,8 @@ export function createDesktopStatusStateTemplates(
     clipboard: {
       kind: "clipboard",
       title: t("states.clipboard.title"),
-      subtitle: t("states.clipboard.subtitle"),
+      subtitle: "",
       source: "mock",
-      copiedText: t("states.clipboard.copiedText"),
-      detail: t("states.clipboard.detail"),
       accent: "blue",
     },
     focus: {

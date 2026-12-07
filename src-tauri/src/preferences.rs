@@ -64,10 +64,10 @@ pub(crate) fn apply_preference_menu_state<R: tauri::Runtime>(
 ) {
     let _ = menu_items
         .always_float
-        .set_checked(preferences.always_float);
+        .set_checked(menu_items.window_policy.always_float && preferences.always_float);
     let _ = menu_items
         .avoid_fullscreen
-        .set_checked(preferences.avoid_fullscreen);
+        .set_checked(menu_items.window_policy.avoid_fullscreen && preferences.avoid_fullscreen);
     let _ = menu_items
         .lock_position
         .set_checked(preferences.lock_position);

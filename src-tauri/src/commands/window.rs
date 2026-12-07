@@ -6,8 +6,8 @@
 // is delegated to the active PlatformWindowPolicy selected below.
 
 use crate::types::{
-    SharedDesktopProductState, StatusCenterSettingsPayload, StatusWindowPosition,
-    WindowPositionCorrection,
+    CompactStatusWindow, SharedDesktopProductState, StatusCenterSettingsPayload,
+    StatusWindowPosition, WindowPositionCorrection,
 };
 use tauri::{Manager, PhysicalPosition, State, WebviewWindow};
 
@@ -39,14 +39,24 @@ struct WorkAreaGeometry {
 #[tauri::command]
 pub fn set_status_window_floating(window: WebviewWindow, floating: bool) -> Result<(), String> {
     ActivePolicy::apply_tool_style(&window)?;
+    ActivePolicy::set_z_order(&window, floating)
+}
 
-    if floating {
-        ActivePolicy::set_z_order(&window, true)?;
-    } else {
-        ActivePolicy::set_z_order(&window, false)?;
-    }
-
-    Ok(())
+pub(crate) fn apply_overlay_preferences(
+    app: &tauri::AppHandle,
+    preferences: &crate::types::DesktopStatusPreferences,
+) -> Result<(), String> {
+    let window = app
+        .get_webview_window(crate::STATUS_WINDOW_LABEL)
+        .ok_or("status center window not found")?;
+    let foreground_fullscreen =
+        preferences.avoid_fullscreen && ActivePolicy::foreground_is_fullscreen(&window);
+    let floating = crate::commands::system::compute_overlay_policy(
+        preferences.always_float,
+        preferences.avoid_fullscreen,
+        foreground_fullscreen,
+    );
+    set_status_window_floating(window, floating)
 }
 
 #[tauri::command]
@@ -56,12 +66,27 @@ pub fn correct_status_window_position(
     correct_status_window_position_for_window(&window)
 }
 
+fn status_window_size<R: tauri::Runtime>(
+    window: &WebviewWindow<R>,
+) -> tauri::Result<tauri::PhysicalSize<u32>> {
+    // The status window is borderless. At GTK startup Tao 0.35 initializes
+    // its outer-size cache from the GDK window origin until a configure event.
+    #[cfg(target_os = "linux")]
+    {
+        window.inner_size()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        window.outer_size()
+    }
+}
+
 /// Called from lib.rs (global-shortcut reveal path) and the command above.
 pub(crate) fn correct_status_window_position_for_window<R: tauri::Runtime>(
     window: &WebviewWindow<R>,
 ) -> Result<WindowPositionCorrection, String> {
     let position = window.outer_position().map_err(|error| error.to_string())?;
-    let size = window.outer_size().map_err(|error| error.to_string())?;
+    let size = status_window_size(window).map_err(|error| error.to_string())?;
     let monitors = window
         .available_monitors()
         .map_err(|error| error.to_string())?;
@@ -79,36 +104,45 @@ pub(crate) fn correct_status_window_position_for_window<R: tauri::Runtime>(
     Ok(WindowPositionCorrection { corrected, x, y })
 }
 
-/// Restore a saved logical position, or place a first-run window at the
-/// bottom-right of the first available work area. The final correction keeps
-/// the window visible if monitors or DPI changed since the last run.
+/// Compute the final position before submitting a native move. AppKit applies
+/// moves asynchronously, so an immediate outer_position() read may still refer
+/// to the previous screen. The returned geometry is the target we requested.
 pub(crate) fn restore_status_window_position_for_window<R: tauri::Runtime>(
     window: &WebviewWindow<R>,
     saved: Option<&StatusWindowPosition>,
-) -> Result<WindowPositionCorrection, String> {
+) -> Result<Option<StatusWindowPosition>, String> {
     let monitors = window
         .available_monitors()
         .map_err(|error| error.to_string())?;
-    let size = window.outer_size().map_err(|error| error.to_string())?;
+    let target = match saved {
+        Some(saved) => find_restore_work_area(saved, &monitors),
+        None => monitors.first().map(work_area_geometry),
+    };
+    let Some(target) = target else {
+        return Ok(None);
+    };
+    let size = status_window_size(window).map_err(|error| error.to_string())?;
     let width = size.width.min(i32::MAX as u32) as i32;
     let height = size.height.min(i32::MAX as u32) as i32;
+    let position = restored_position(saved, width, height, target);
+    window
+        .set_position(PhysicalPosition::new(position.x, position.y))
+        .map_err(|error| error.to_string())?;
+    Ok(Some(position))
+}
 
-    if let Some(saved) = saved {
-        if let Some(target) = find_restore_work_area(saved, &monitors) {
-            let (x, y) = logical_window_position(saved, target);
-            window
-                .set_position(PhysicalPosition::new(x, y))
-                .map_err(|error| error.to_string())?;
-        }
-    } else if let Some(monitor) = monitors.first() {
-        let geometry = work_area_geometry(monitor);
-        let (x, y) = default_window_position(width, height, geometry);
-        window
-            .set_position(PhysicalPosition::new(x, y))
-            .map_err(|error| error.to_string())?;
-    }
-
-    correct_status_window_position_for_window(window)
+fn restored_position(
+    saved: Option<&StatusWindowPosition>,
+    width: i32,
+    height: i32,
+    target: WorkAreaGeometry,
+) -> StatusWindowPosition {
+    let (x, y) = saved.map_or_else(
+        || default_window_position(width, height, target),
+        |saved| logical_window_position(saved, target),
+    );
+    let (x, y) = fit_position_to_work_area(x, y, width, height, target);
+    position_in_work_area(x, y, target)
 }
 
 fn capture_status_window_position<R: tauri::Runtime>(
@@ -128,15 +162,19 @@ fn capture_status_window_position<R: tauri::Runtime>(
         .map(work_area_geometry)
         .ok_or_else(|| "no monitor available for window position".to_string())?;
 
-    Ok(StatusWindowPosition {
-        x: position.x,
-        y: position.y,
+    Ok(position_in_work_area(position.x, position.y, geometry))
+}
+
+fn position_in_work_area(x: i32, y: i32, geometry: WorkAreaGeometry) -> StatusWindowPosition {
+    StatusWindowPosition {
+        x,
+        y,
         work_area_x: geometry.x,
         work_area_y: geometry.y,
         work_area_width: geometry.width.max(1) as u32,
         work_area_height: geometry.height.max(1) as u32,
         scale_factor_milli: geometry.scale_factor_milli,
-    })
+    }
 }
 
 fn work_area_geometry(monitor: &tauri::window::Monitor) -> WorkAreaGeometry {
@@ -223,6 +261,77 @@ fn ensure_window_drag_unlocked(locked: bool) -> Result<(), String> {
     Ok(())
 }
 
+// Fit the expanded panel on the compact bar's monitor in physical coordinates.
+fn settings_window_bounds(anchor: &StatusWindowPosition) -> (i32, i32, u32, u32) {
+    let scale = f64::from(anchor.scale_factor_milli.max(1)) / 1_000.0;
+    let fit_axis = |start: i32, extent: u32, preferred: f64, position: i32| {
+        let extent = i64::from(extent.max(1));
+        let margin = i64::from(STATUS_WINDOW_EDGE_MARGIN).min((extent - 1) / 2);
+        let size = ((preferred * scale).round() as i64).clamp(1, extent - 2 * margin);
+        let first = i64::from(start) + margin;
+        let last = i64::from(start) + extent - margin - size;
+        (
+            saturating_i32(i64::from(position).clamp(first, last)),
+            size as u32,
+        )
+    };
+    let (x, width) = fit_axis(anchor.work_area_x, anchor.work_area_width, 380.0, anchor.x);
+    let (y, height) = fit_axis(anchor.work_area_y, anchor.work_area_height, 600.0, anchor.y);
+    (x, y, width, height)
+}
+
+pub(crate) fn expand_settings_window<R: tauri::Runtime>(
+    window: &WebviewWindow<R>,
+    state: &SharedDesktopProductState<R>,
+) -> Result<(), String> {
+    if state
+        .lock()
+        .map_err(|e| e.to_string())?
+        .compact_window
+        .is_some()
+    {
+        return Ok(());
+    }
+    let anchor = capture_status_window_position(window)?;
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let compact_size = window
+        .inner_size()
+        .map_err(|e| e.to_string())?
+        .to_logical(scale);
+    let (x, y, width, height) = settings_window_bounds(&anchor);
+    state.lock().map_err(|e| e.to_string())?.compact_window = Some(CompactStatusWindow {
+        position: Some(anchor),
+        size: compact_size,
+    });
+
+    if let Err(error) = window
+        .set_position(PhysicalPosition::new(x, y))
+        .and_then(|()| window.set_size(tauri::PhysicalSize::new(width, height)))
+    {
+        restore_compact_window(window, state)?;
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+pub(crate) fn restore_compact_window<R: tauri::Runtime>(
+    window: &WebviewWindow<R>,
+    state: &SharedDesktopProductState<R>,
+) -> Result<bool, String> {
+    let compact = state
+        .lock()
+        .map_err(|e| e.to_string())?
+        .compact_window
+        .clone();
+    let Some(compact) = compact else {
+        return Ok(false);
+    };
+    window.set_size(compact.size).map_err(|e| e.to_string())?;
+    restore_status_window_position_for_window(window, compact.position.as_ref())?;
+    state.lock().map_err(|e| e.to_string())?.compact_window = None;
+    Ok(true)
+}
+
 /// Called from lib.rs setup — delegates shadow suppression to the active policy.
 pub(crate) fn disable_dwm_window_shadow(
     window: &WebviewWindow,
@@ -232,8 +341,8 @@ pub(crate) fn disable_dwm_window_shadow(
 }
 
 /// Called from commands/system.rs overlay-policy computation.
-pub fn foreground_window_is_fullscreen() -> bool {
-    ActivePolicy::foreground_is_fullscreen()
+pub fn foreground_window_is_fullscreen(window: &WebviewWindow) -> bool {
+    ActivePolicy::foreground_is_fullscreen(window)
 }
 
 #[tauri::command]
@@ -265,6 +374,14 @@ pub(crate) fn persist_status_window_position_for_window<R: tauri::Runtime>(
     state: &SharedDesktopProductState<R>,
     window: &WebviewWindow<R>,
 ) -> Result<StatusCenterSettingsPayload, String> {
+    {
+        let state = state.lock().map_err(|e| e.to_string())?;
+        if state.compact_window.is_some() {
+            return Ok(StatusCenterSettingsPayload {
+                preferences: state.preferences.clone(),
+            });
+        }
+    }
     correct_status_window_position_for_window(window)?;
     let position = capture_status_window_position(window)?;
     let preferences = {
@@ -295,24 +412,23 @@ pub(crate) fn reset_status_window_position_for_window<R: tauri::Runtime>(
     state: &SharedDesktopProductState<R>,
     window: &WebviewWindow<R>,
 ) -> Result<StatusCenterSettingsPayload, String> {
-    let monitors = window
-        .available_monitors()
-        .map_err(|error| error.to_string())?;
-    let size = window.outer_size().map_err(|error| error.to_string())?;
-    if let Some(monitor) = monitors.first() {
-        let geometry = work_area_geometry(monitor);
-        let width = size.width.min(i32::MAX as u32) as i32;
-        let height = size.height.min(i32::MAX as u32) as i32;
-        let (x, y) = default_window_position(width, height, geometry);
-        window
-            .set_position(PhysicalPosition::new(x, y))
-            .map_err(|error| error.to_string())?;
+    // A reset during Settings takes effect when the compact bar is restored.
+    let expanded = state
+        .lock()
+        .map_err(|e| e.to_string())?
+        .compact_window
+        .is_some();
+    if !expanded {
+        restore_status_window_position_for_window(window, None)?;
     }
 
     let preferences = {
         let mut state = state
             .lock()
             .map_err(|_| "status center state lock poisoned".to_string())?;
+        if let Some(compact) = state.compact_window.as_mut() {
+            compact.position = None;
+        }
         state.preferences.window_position = None;
         state.preferences.clone()
     };
@@ -352,14 +468,19 @@ pub fn show_status_center_context_menu(
 #[tauri::command]
 pub fn get_status_center_settings(
     state: State<'_, SharedDesktopProductState<tauri::Wry>>,
-) -> Result<crate::types::StatusCenterSettingsPayload, String> {
-    let preferences = state
+) -> Result<crate::types::StatusCenterSettingsSnapshot, String> {
+    let state = state
         .lock()
-        .map_err(|_| "status center state lock poisoned".to_string())?
-        .preferences
-        .clone();
-
-    Ok(crate::types::StatusCenterSettingsPayload { preferences })
+        .map_err(|_| "status center state lock poisoned".to_string())?;
+    Ok(crate::types::StatusCenterSettingsSnapshot {
+        preferences: state.preferences.clone(),
+        #[cfg(target_os = "linux")]
+        window_policy: state
+            .menu_items
+            .as_ref()
+            .map(|menu| menu.window_policy)
+            .unwrap_or_default(),
+    })
 }
 
 #[tauri::command]
@@ -373,6 +494,11 @@ pub fn set_status_center_preferences(
             .lock()
             .map_err(|_| "status center state lock poisoned".to_string())?;
 
+        if state.preferences.always_float != preferences.always_float
+            || state.preferences.avoid_fullscreen != preferences.avoid_fullscreen
+        {
+            apply_overlay_preferences(&app, &preferences)?;
+        }
         let language_changed = state.preferences.language != preferences.language;
         state.preferences = preferences.clone();
         if let Some(menu_items) = &state.menu_items {
@@ -404,8 +530,23 @@ pub fn show_status_center_window(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn open_status_center_settings(app: tauri::AppHandle) -> Result<(), String> {
-    crate::request_open_settings(&app, "invoke");
-    Ok(())
+    crate::request_open_settings(&app, "invoke")
+}
+
+#[tauri::command]
+pub fn is_status_center_settings_open(
+    state: State<'_, SharedDesktopProductState<tauri::Wry>>,
+) -> Result<bool, String> {
+    Ok(state
+        .lock()
+        .map_err(|e| e.to_string())?
+        .compact_window
+        .is_some())
+}
+
+#[tauri::command]
+pub fn close_status_center_settings(app: tauri::AppHandle) -> Result<(), String> {
+    crate::close_status_center_settings(&app)
 }
 
 #[tauri::command]
@@ -431,19 +572,15 @@ pub fn corrected_window_position(
     let mut best: Option<(i32, i32, i64)> = None;
 
     for monitor in monitors {
-        let work_area = monitor.work_area();
-        let area_left = work_area.position.x + STATUS_WINDOW_EDGE_MARGIN;
-        let area_top = work_area.position.y + STATUS_WINDOW_EDGE_MARGIN;
-        let area_width = work_area.size.width.min(i32::MAX as u32) as i32;
-        let area_height = work_area.size.height.min(i32::MAX as u32) as i32;
-        let candidate_x = clamp_window_axis(left, width, area_left, area_width);
-        let candidate_y = clamp_window_axis(top, height, area_top, area_height);
+        let (candidate_x, candidate_y) =
+            fit_position_to_work_area(left, top, width, height, work_area_geometry(monitor));
 
         if candidate_x == left && candidate_y == top {
             return (left, top);
         }
 
-        let cost = i64::from((candidate_x - left).abs()) + i64::from((candidate_y - top).abs());
+        let cost = (i64::from(candidate_x) - i64::from(left)).abs()
+            + (i64::from(candidate_y) - i64::from(top)).abs();
         if best.map_or(true, |(_, _, best_cost)| cost < best_cost) {
             best = Some((candidate_x, candidate_y, cost));
         }
@@ -452,14 +589,24 @@ pub fn corrected_window_position(
     best.map(|(x, y, _)| (x, y)).unwrap_or((left, top))
 }
 
+fn fit_position_to_work_area(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    area: WorkAreaGeometry,
+) -> (i32, i32) {
+    (
+        clamp_window_axis(x, width, area.x, area.width),
+        clamp_window_axis(y, height, area.y, area.height),
+    )
+}
+
 fn clamp_window_axis(position: i32, window_size: i32, area_start: i32, area_size: i32) -> i32 {
-    let max_position = area_start + area_size - window_size - STATUS_WINDOW_EDGE_MARGIN;
-
-    if max_position <= area_start {
-        return area_start;
-    }
-
-    position.clamp(area_start, max_position)
+    let remaining = (i64::from(area_size) - i64::from(window_size)).max(0);
+    let first = i64::from(area_start) + remaining.min(i64::from(STATUS_WINDOW_EDGE_MARGIN));
+    let last = i64::from(area_start) + remaining;
+    saturating_i32(i64::from(position).clamp(first, last))
 }
 
 // ---------------------------------------------------------------------------
@@ -476,34 +623,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_window_fits_a_scaled_work_area_at_the_displays_edge() {
+        let mut anchor = StatusWindowPosition {
+            x: -400,
+            y: 950,
+            work_area_x: -1920,
+            work_area_y: 0,
+            work_area_width: 1920,
+            work_area_height: 1040,
+            scale_factor_milli: 1500,
+        };
+        assert_eq!(settings_window_bounds(&anchor), (-578, 132, 570, 900));
+        anchor.work_area_width = 480;
+        anchor.work_area_height = 320;
+        assert_eq!(settings_window_bounds(&anchor), (-1912, 8, 464, 304));
+    }
+
+    #[test]
     fn clamp_window_axis_clamps_within_bounds() {
         let result = clamp_window_axis(0, 100, 0, 1000);
-        assert_eq!(result, 0);
+        assert_eq!(result, 8);
     }
 
     #[test]
     fn clamp_window_axis_clamps_to_max() {
-        // max_position = area_start + area_size - window_size - margin
-        //              = 0 + 1000 - 100 - 8 = 892
         let result = clamp_window_axis(5000, 100, 0, 1000);
-        assert_eq!(result, 892);
+        assert_eq!(result, 900);
     }
 
     #[test]
     fn clamp_window_axis_returns_start_when_window_too_large() {
-        // max_position = 0 + 100 - 5000 - 8 < 0, so the guard returns area_start
         let result = clamp_window_axis(500, 5000, 0, 100);
         assert_eq!(result, 0);
     }
 
     #[test]
     fn clamp_window_axis_respects_nonzero_area_start() {
-        // area starts at x=100; max_position = 100 + 500 - 50 - 8 = 542
         let in_bounds = clamp_window_axis(100, 50, 100, 500);
-        assert_eq!(in_bounds, 100);
+        assert_eq!(in_bounds, 108);
 
         let over_max = clamp_window_axis(9999, 50, 100, 500);
-        assert_eq!(over_max, 542);
+        assert_eq!(over_max, 550);
     }
 
     #[test]
@@ -511,6 +671,32 @@ mod tests {
         let monitors: &[tauri::window::Monitor] = &[];
         let (x, y) = corrected_window_position(100, 200, 300, 64, monitors);
         assert_eq!((x, y), (100, 200));
+    }
+
+    #[test]
+    fn detached_display_recovery_survives_a_second_restore() {
+        let former = WorkAreaGeometry {
+            x: 30_000,
+            y: 20_000,
+            width: 5_000,
+            height: 3_000,
+            scale_factor_milli: 1_000,
+        };
+        let current = WorkAreaGeometry {
+            x: -2_000,
+            y: 48,
+            width: 2_000,
+            height: 1_200,
+            scale_factor_milli: 2_000,
+        };
+        let old = position_in_work_area(34_200, 20_144, former);
+        let recovered = restored_position(Some(&old), 606, 128, current);
+        assert_eq!(recovered, position_in_work_area(-606, 336, current));
+        assert_eq!(
+            restored_position(Some(&recovered), 606, 128, current),
+            recovered
+        );
+        assert_eq!(clamp_window_axis(i32::MAX, 303, -50, 304), -49);
     }
 
     #[test]

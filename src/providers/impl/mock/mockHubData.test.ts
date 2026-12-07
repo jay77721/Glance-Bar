@@ -55,7 +55,7 @@ describe("mockHubData.test", () => {
     // State templates
     ...Object.values(templates).flatMap((t) => [
       t.title,
-      t.subtitle,
+      ...(t.kind === "clipboard" ? [] : [t.subtitle]),
       ...(t.detail ? [t.detail] : []),
       ...(t.sessionLabel ? [t.sessionLabel] : []),
     ]),

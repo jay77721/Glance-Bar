@@ -173,3 +173,7 @@ hardware pass.
   `cargo test --lib commands::system::tests` and `cargo check` on a Rust-enabled
   machine before merge.
 - `npm run typecheck` passes against the unmodified frontend.
+
+## Hosted candidate soak
+
+The manual Windows desktop soak installs the frozen RC1 on Windows Server 2022 and observes the same process and window for two hours. It records elapsed time, cumulative CPU time for the host process, and working set and private bytes for the host and its WebView2 descendants. Working sets can include shared pages. Resident is checked through UI Automation every five minutes. At the start and midpoint, stock Chrome downloads two files and the installed app must return to Resident after the neutral end. The artifact contains the timed samples, both browser receipts and the live uninstall result. The six-hour normal-workday and physical shell checks still need their own sessions. [Windows soak workflow](../../.github/workflows/windows-desktop-soak.yml)

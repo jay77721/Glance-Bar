@@ -1,0 +1,44 @@
+name: Linux browser download observation
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/linux-downloads.yml"
+      - "scripts/test-linux-downloads.mjs"
+      - "scripts/test-browser-downloads.mjs"
+      - "scripts/fixtures/firefox-downloads.mjs"
+      - "src-tauri/Cargo.*"
+      - "src-tauri/src/monitoring/downloads.rs"
+      - "src-tauri/src/commands/system.rs"
+      - "src/providers/impl/real/realDownloadProvider*"
+      - "src/runtime/system/systemMonitorRuntime*"
+
+permissions:
+  contents: read
+
+jobs:
+  browser-downloads:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install Tauri and browser dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Verify default builds and the opt-in browser observer
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib monitoring::downloads::tests::standard_linux_build_returns_unsupported -- --exact
+          node scripts/test-linux-downloads.mjs
+          dbus-run-session -- node scripts/test-linux-downloads.mjs --firefox

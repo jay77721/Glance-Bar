@@ -1,7 +1,8 @@
 import { useCallback } from "react";
 
-import type { DesktopStatusKind, DesktopStatusState } from "@/entities";
+import type { DesktopStatusKind } from "@/entities";
 import { getDesktopStatusShellCopy } from "@/entities/status/config";
+import i18n from "@/i18n";
 
 import { SettingsPanel } from "./components/SettingsPanel";
 import {
@@ -19,7 +20,9 @@ import {
   useSystemPerformance,
   useWindowLifecycle,
 } from "./hooks";
+import type { DesktopCard } from "./hooks/useDesktopStatusRuntime";
 import { ClipboardStatusTemplate } from "./templates/ClipboardStatusTemplate";
+import { DesktopStatusTemplateFrame } from "./templates/DesktopStatusTemplateFrame";
 import { DeveloperStatusTemplate } from "./templates/DeveloperStatusTemplate";
 import { DownloadStatusTemplate } from "./templates/DownloadStatusTemplate";
 import { FocusStatusTemplate } from "./templates/FocusStatusTemplate";
@@ -28,7 +31,16 @@ import { NotificationStatusTemplate } from "./templates/NotificationStatusTempla
 import { ResidentStatusTemplate } from "./templates/ResidentStatusTemplate";
 import { UpdateStatusTemplate } from "./templates/UpdateStatusTemplate";
 
-function renderDesktopStatusTemplate(state: DesktopStatusState) {
+function renderDesktopStatusTemplate(state: DesktopCard) {
+  if ("unobserved" in state) {
+    return (
+      <DesktopStatusTemplateFrame
+        eyebrow={i18n.t(`template.${state.kind}.label`)}
+        title={i18n.t("common.noActivity")}
+      />
+    );
+  }
+
   switch (state.kind) {
     case "resident":
       return <ResidentStatusTemplate state={state} />;
@@ -57,10 +69,10 @@ export function DesktopPage() {
 
   // Launch-at-login toggle — the native autostart IPC stays inside the
   // hook; the page must not import runtime modules directly.
-  const { autostartEnabled, toggleAutostart } = useAutostart();
+  const { autostartEnabled, autostartWriteFailed, toggleAutostart } = useAutostart();
 
   // Preferences
-  const { preferences, updatePreferences } = usePreferences();
+  const { preferences, updatePreferences, windowPolicy } = usePreferences();
 
   // Language selection — persists through the preferences runtime path so the
   // native tray menu follows the same setting, and keeps i18next in sync.
@@ -90,7 +102,7 @@ export function DesktopPage() {
 
   // Overlay policy (fullscreen avoidance + floating)
   const { overlayStateRef } = useOverlayPolicy({
-    avoidFullscreen: preferences.avoidFullscreen,
+    avoidFullscreen: preferences.avoidFullscreen && windowPolicy?.avoidFullscreen !== false,
     isDraggingRef,
   });
 
@@ -136,7 +148,8 @@ export function DesktopPage() {
     <main
       className="product-status-window"
       data-testid="desktop-preview"
-      onPointerDownCapture={handlePointerDown}
+      data-settings-open={settingsOpen || undefined}
+      onPointerDownCapture={settingsOpen ? undefined : handlePointerDown}
     >
       <section className="product-status-center" aria-label={shellCopy.ariaLabel}>
         {renderDesktopStatusTemplate(resolvedState)}
@@ -144,9 +157,11 @@ export function DesktopPage() {
 
       {settingsOpen ? (
         <SettingsPanel
+          windowPolicy={windowPolicy}
           preferences={preferences}
           activeStatusKind={activeStatusKind}
           autostartEnabled={autostartEnabled}
+          autostartWriteFailed={autostartWriteFailed}
           providerRecords={providerRecords}
           diagnosticEvents={diagnosticEvents}
           onToggleAlwaysFloat={toggleAlwaysFloat}

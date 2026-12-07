@@ -58,9 +58,7 @@ function pendingListen(): { reject: () => void } {
 
 function makePayload(overrides: Partial<ClipboardChangedPayload> = {}): ClipboardChangedPayload {
   return {
-    text: "https://github.com/example",
-    sourceApp: "TestApp",
-    copiedAt: 1_780_743_600_000,
+    copiedAt: Date.now(),
     ...overrides,
   };
 }
@@ -163,84 +161,56 @@ describe("createRealClipboardProvider", () => {
       provider.start();
       await flushMicrotasks();
 
-      fire(makePayload());
+      const payload = makePayload();
+      fire(payload);
 
       expect(events).toHaveLength(1);
       const event = events[0];
       expect(event?.type).toBe("clipboard");
       expect(event?.source).toBe("clipboard");
-      expect(event?.createdAt).toBe(1_780_743_600_000);
-      expect(event?.expiresAt).toBe(1_780_743_600_000 + 5_000);
-      expect(event?.id).toBe(`${PROVIDER_ID}-clipboard-1780743600000`);
-      expect(event?.payload).toEqual({
-        text: "https://github.com/example",
-        sourceApp: "TestApp",
-        copiedAt: 1_780_743_600_000,
+      expect(event?.createdAt).toBe(payload.copiedAt);
+      expect(event?.expiresAt).toBe(payload.copiedAt + 5_000);
+      expect(event?.id).toBe(`${PROVIDER_ID}-observation`);
+      expect(event?.payload).toEqual(payload);
+    });
+
+    it("projects legacy content to a notice and rejects duplicate or stale timestamps", async () => {
+      const { fire } = captureListen();
+      const provider = createRealClipboardProvider();
+      const events = collectEvents(provider);
+      provider.start();
+      fire({ text: "private URL", sourceApp: "Browser", copiedAt: 1 });
+      fire({ copiedAt: 2 });
+      fire({ copiedAt: 2 });
+      fire({ copiedAt: 1 });
+      expect(events.map((event) => event.payload)).toEqual([{ copiedAt: 1 }, { copiedAt: 2 }]);
+      expect(new Set(events.map((event) => event.id)).size).toBe(1);
+      provider.stop();
+    });
+
+    it("disposes late listeners after a stop and ignores their callbacks after restart", async () => {
+      let finish!: (detach: () => void) => void;
+      let stale!: (event: { payload: unknown }) => void;
+      listenMock.mockImplementationOnce((_name, handler) => {
+        stale = handler;
+        return new Promise<() => void>((resolve) => {
+          finish = resolve;
+        });
       });
-    });
-
-    it("falls back to Date.now() when copiedAt is missing or falsy", async () => {
-      const { fire } = captureListen();
       const provider = createRealClipboardProvider();
       const events = collectEvents(provider);
       provider.start();
-      await flushMicrotasks();
-
-      const before = Date.now();
-      fire({ text: "token", sourceApp: "Browser", copiedAt: 0 });
-      const after = Date.now();
-
-      expect(events).toHaveLength(1);
-      expect(events[0]?.createdAt).toBeGreaterThanOrEqual(before);
-      expect(events[0]?.createdAt).toBeLessThanOrEqual(after);
-    });
-
-    it("skips consecutive emissions of the same clipboard text", async () => {
+      provider.stop();
       const { fire } = captureListen();
-      const provider = createRealClipboardProvider();
-      const events = collectEvents(provider);
       provider.start();
+      const detach = vi.fn();
+      finish(detach);
       await flushMicrotasks();
-
-      fire(makePayload({ text: "same-url" }));
-      fire(makePayload({ text: "same-url" }));
-      fire(makePayload({ text: "same-url", sourceApp: "OtherApp", copiedAt: 2 }));
-
-      expect(events).toHaveLength(1);
-    });
-
-    it("emits again when different text is copied in between", async () => {
-      const { fire } = captureListen();
-      const provider = createRealClipboardProvider();
-      const events = collectEvents(provider);
-      provider.start();
-      await flushMicrotasks();
-
-      fire(makePayload({ text: "first" }));
-      fire(makePayload({ text: "second" }));
-      fire(makePayload({ text: "first" }));
-
-      expect(events).toHaveLength(3);
-      expect(events.map((e) => (e.payload as { text: string }).text)).toEqual([
-        "first",
-        "second",
-        "first",
-      ]);
-    });
-
-    it("resumes emitting the last text after a different copy in between", async () => {
-      const { fire } = captureListen();
-      const provider = createRealClipboardProvider();
-      const events = collectEvents(provider);
-      provider.start();
-      await flushMicrotasks();
-
-      fire(makePayload({ text: "a" }));
-      fire(makePayload({ text: "b" }));
-      fire(makePayload({ text: "a" }));
-      fire(makePayload({ text: "a" }));
-
-      expect(events).toHaveLength(3);
+      stale({ payload: { copiedAt: 1 } });
+      fire({ copiedAt: 2 });
+      expect(detach).toHaveBeenCalledOnce();
+      expect(events.map((event) => event.payload)).toEqual([{ copiedAt: 2 }]);
+      provider.stop();
     });
 
     it("stop() gates further emissions (lifecycle Stopped blocks emit)", async () => {
@@ -253,7 +223,7 @@ describe("createRealClipboardProvider", () => {
       expect(events).toHaveLength(1);
 
       provider.stop();
-      fire(makePayload({ text: "after-stop" }));
+      fire(makePayload({ copiedAt: 2 }));
       expect(events).toHaveLength(1);
     });
   });
@@ -292,9 +262,9 @@ describe("createRealClipboardProvider", () => {
       provider.start();
       await flushMicrotasks();
 
-      fire(makePayload({ text: "one" }));
+      fire(makePayload({ copiedAt: 1 }));
       unsubA();
-      fire(makePayload({ text: "two" }));
+      fire(makePayload({ copiedAt: 2 }));
 
       expect(a).toHaveLength(1);
       expect(b).toHaveLength(2);

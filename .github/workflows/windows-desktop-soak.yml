@@ -1,0 +1,42 @@
+name: Frozen Windows desktop soak
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["validation/windows-soak/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  soak:
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46658775729
+          artifact-ids: 15492654951
+          merge-multiple: true
+          path: output/downloaded-candidate
+      - name: Observe the installed RC1 for two hours and exercise Chrome downloads
+        shell: pwsh
+        run: |
+          ./scripts/windows-installer-smoke.ps1 -CandidateCommit 'f4a97300772e336dc0f92eacdfcbd1ca90839713' -InstallerName 'Glance Bar_1.0.0_x64-setup.exe' -InstallerSha256 '5045EBF4D3A41ABAD52A1E01AD301D7F68B20F19EABC2608D1048AE0ECB5A287' -SoakMinutes 120
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc1-windows-desktop-soak-${{ github.run_attempt }}
+          path: |
+            output/windows-installer-smoke.txt
+            output/windows-soak-*
+            output/windows-browser-chrome.json
+          if-no-files-found: warn

@@ -1,5 +1,6 @@
-import { useCallback, useState, type RefObject } from "react";
+import { useCallback, useEffect, useState, type RefObject } from "react";
 
+import { listenStatusCenterSettingsVisibility } from "@/runtime/tauri/desktopProductRuntime";
 import { getTauriInvoke } from "@/runtime/tauri/tauriRuntime";
 
 const STATUS_CENTER_CONTEXT_MENU_COMMAND = "show_status_center_context_menu";
@@ -29,12 +30,51 @@ export type UseSettingsUIResult = {
 export function useSettingsUI({ isDraggingRef }: UseSettingsUIOptions): UseSettingsUIResult {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
+  useEffect(() => {
+    const invoke = getTauriInvoke();
+    if (!invoke) return;
+    let disposed = false;
+    let revision = 0;
+    let off: (() => void) | undefined;
+    void (async () => {
+      const unlisten = await listenStatusCenterSettingsVisibility((open) => {
+        if (disposed) return;
+        revision++;
+        setSettingsOpen(open);
+      });
+      if (disposed) {
+        unlisten();
+        return;
+      }
+      off = unlisten;
+      // A tray click may precede registration. Read after subscribing and
+      // discard a stale read if a newer event arrives while the IPC is pending.
+      const readRevision = revision;
+      const initial = await invoke("is_status_center_settings_open");
+      if (!disposed && revision === readRevision && typeof initial === "boolean") {
+        setSettingsOpen(initial);
+      }
+    })().catch(() => {
+      /* The browser preview has no native settings session. */
+    });
+    return () => {
+      disposed = true;
+      off?.();
+    };
+  }, []);
+
   const openSettings = useCallback(() => {
     setSettingsOpen(true);
   }, []);
 
   const closeSettings = useCallback(() => {
-    setSettingsOpen(false);
+    const invoke = getTauriInvoke();
+    if (invoke) {
+      // The native close event follows successful geometry restoration.
+      void invoke("close_status_center_settings").catch(() => {});
+    } else {
+      setSettingsOpen(false);
+    }
   }, []);
 
   const showNativeContextMenu = useCallback(

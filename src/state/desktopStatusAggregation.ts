@@ -27,7 +27,7 @@ import { createSystemPerformanceMetricSnapshot } from "../entities/status/config
 import i18n from "../i18n";
 import { createHubStoreState, getActiveHubEvents } from "./hubState";
 import { formatMediaTime } from "../shared/lib/mediaTime";
-import { clampProgress, dedupeKinds } from "../shared/lib/runtimeGuards";
+import { clampProgress, dedupeKinds, isDownloadCount } from "../shared/lib/runtimeGuards";
 
 const DESKTOP_STATUS_AVAILABLE_KINDS: DesktopStatusKind[] = [
   "resident",
@@ -54,6 +54,8 @@ function snapshotMusicState(music: MusicState): DesktopMediaState {
   return {
     kind: "media",
     title: music.title,
+    controllable: music.controllable,
+    supportedActions: music.supportedActions,
     subtitle: i18n.t("aggregation.nowPlaying"),
     source: "mock",
     artist: music.subtitle,
@@ -76,6 +78,9 @@ function snapshotRealMediaState(
         ? "available"
         : "provider-failed";
   const mediaAvailable = mediaCode === "available";
+  const isPlaying = payload.playbackStatus === "playing";
+  const observedTitle =
+    isPlaying || payload.playbackStatus === "paused" ? payload.title : undefined;
   const hasTimeline =
     payload.positionMs !== undefined && payload.durationMs !== undefined && payload.durationMs > 0;
   const timeLabel = hasTimeline
@@ -86,11 +91,8 @@ function snapshotRealMediaState(
 
   return {
     kind: "media",
-    title:
-      payload.playbackStatus === "playing"
-        ? payload.title || i18n.t("aggregation.nowPlaying")
-        : "Media",
-    subtitle: payload.playbackStatus === "playing" ? "Playing" : "Paused",
+    title: observedTitle || i18n.t(isPlaying ? "aggregation.nowPlaying" : "template.media.label"),
+    subtitle: i18n.t(isPlaying ? "media.playing" : "media.paused"),
     source: "system",
     artist: payload.artist ?? "",
     timeLabel,
@@ -98,6 +100,8 @@ function snapshotRealMediaState(
     progressAccuracy: hasTimeline ? "exact" : "none",
     accent: "violet",
     playbackStatus: payload.playbackStatus,
+    controllable: payload.controllable,
+    supportedActions: payload.supportedActions,
     positionMs: payload.positionMs,
     durationMs: payload.durationMs,
     sourceHealth: {
@@ -111,15 +115,11 @@ function snapshotRealMediaState(
 }
 
 function snapshotRealClipboardState(payload: ClipboardPayload): DesktopClipboardState {
-  const preview = payload.text.length > 80 ? payload.text.slice(0, 80) + "\u2026" : payload.text;
-
   return {
     kind: "clipboard",
     title: i18n.t("aggregation.clipboardUpdated"),
-    subtitle: i18n.t("aggregation.recentMessage"),
+    subtitle: "",
     source: "system",
-    copiedText: preview,
-    detail: payload.sourceApp || i18n.t("aggregation.notificationCenter"),
     accent: "blue",
     sourceHealth: {
       kind: "clipboard",
@@ -177,7 +177,7 @@ function snapshotRealFocusState(payload: FocusAssistPayload): DesktopFocusState 
     sessionLabel: active
       ? profileLabel
         ? i18n.t("aggregation.profileModeEnabled", { profile: profileLabel })
-        : i18n.t("aggregation.focusAssistEnabled")
+        : i18n.t("aggregation.focusModeEnabled")
       : i18n.t("aggregation.focusSessionEnded"),
     detail: active
       ? i18n.t("aggregation.doNotDisturb")
@@ -197,6 +197,7 @@ function snapshotRealFocusState(payload: FocusAssistPayload): DesktopFocusState 
 
 function snapshotDownloadTask(task: HubTask): DesktopDownloadState {
   const metadata = task.metadata;
+  const activeDownloads = metadata?.["activeDownloads"];
   const status =
     metadata?.["status"] === "active" ||
     metadata?.["status"] === "completed" ||
@@ -230,6 +231,7 @@ function snapshotDownloadTask(task: HubTask): DesktopDownloadState {
     detail: task.subtitle || i18n.t("aggregation.transferring"),
     progress: clampProgress(task.progress),
     progressAccuracy,
+    activeDownloads: isDownloadCount(activeDownloads) ? activeDownloads : undefined,
     status,
     controllable,
     observationCode,
@@ -334,7 +336,7 @@ function snapshotDeveloperEvent(event: HubEvent): DesktopDeveloperState {
 
 function snapshotNotificationEvent(
   event: HubEvent,
-): DesktopClipboardState | DesktopFocusState | DesktopNotificationState | undefined {
+): DesktopFocusState | DesktopNotificationState | undefined {
   if (event.source === "notification") {
     const payload = event.payload && "message" in event.payload ? event.payload : undefined;
 
@@ -388,7 +390,7 @@ function deriveStateOverrides(hubState: HubStoreState): Partial<DesktopStatusSta
     }
   }
 
-  // --- Download (mock/fixture) ---
+  // Download observations and showcase fixtures both arrive as tasks.
   const downloadTask = hubState.tasks.find((task) => task.type === "download");
   if (downloadTask) {
     overrides.download = snapshotDownloadTask(downloadTask);
@@ -426,21 +428,15 @@ function deriveStateOverrides(hubState: HubStoreState): Partial<DesktopStatusSta
     overrides.focus = snapshotRealFocusState(hubState.focus);
   }
 
-  // --- Notification (mock provider fallback) ---
-  // Notification events (mock or real provider) map to the dedicated
-  // "notification" kind. If a real clipboard event is also present, that
-  // wins because it represents a more actionable user action (text on the
-  // clipboard is directly usable).
-  if (!overrides.clipboard && !overrides.notification) {
-    const latestNotification = hubState.events.find(
-      (event) => event.type === "notification" && event.source === "notification",
-    );
-    const notificationState = latestNotification
-      ? snapshotNotificationEvent(latestNotification)
-      : undefined;
-    if (notificationState?.kind === "notification") {
-      overrides.notification = notificationState;
-    }
+  // A simultaneous copy must leave the higher-priority notification available.
+  const latestNotification = hubState.events.find(
+    (event) => event.type === "notification" && event.source === "notification",
+  );
+  const notificationState = latestNotification
+    ? snapshotNotificationEvent(latestNotification)
+    : undefined;
+  if (notificationState?.kind === "notification") {
+    overrides.notification = notificationState;
   }
 
   if (!overrides.focus) {
@@ -493,7 +489,7 @@ function deriveActiveKinds(hubState: HubStoreState, events: HubEvent[]): Desktop
     activeKinds.push("developer");
   }
 
-  // Clipboard (real provider or mock notification)
+  // Clipboard (real provider)
   if (hubState.clipboard) {
     activeKinds.push("clipboard");
   }

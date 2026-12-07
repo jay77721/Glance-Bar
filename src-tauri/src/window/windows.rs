@@ -118,7 +118,7 @@ impl PlatformWindowPolicy for WindowsPolicy {
         Ok(())
     }
 
-    fn foreground_is_fullscreen() -> bool {
+    fn foreground_is_fullscreen(_window: &WebviewWindow) -> bool {
         unsafe {
             let hwnd = GetForegroundWindow();
             if hwnd.is_null() || IsWindowVisible(hwnd) == 0 {
@@ -200,7 +200,7 @@ impl PlatformWindowPolicy for WindowsPolicy {
         Ok(())
     }
 
-    fn foreground_is_fullscreen() -> bool {
+    fn foreground_is_fullscreen(_window: &WebviewWindow) -> bool {
         false
     }
 }

@@ -7,20 +7,10 @@
 // and fullscreen detection (`_NET_WM_STATE_FULLSCREEN` on `_NET_ACTIVE_WINDOW`),
 // all spoken as raw EWMH client messages / properties over an x11rb connection.
 //
-// Capability gate (STAGE6 design rule: a capability must keep its stub behavior
-// until it has been validated on real target hardware): the implementation
-// below is complete, but `LINUX_WINDOW_VALIDATED` is `false`, so every trait
-// method returns exactly the pre-implementation stub results (`Ok(())`,
-// `false`) without touching X11. Flip the const to `true` only after recording
-// validation evidence on a real Linux desktop; that flip is the single switch
-// that enables the policy end to end (`commands/window.rs` already routes the
-// Linux platform through this module).
-//
-// Wayland limitation: EWMH exists only on X11. A native Wayland session
-// exposes no XID on the `WebviewWindow` raw handle, so the setters
-// conservatively do nothing (and the fullscreen query reports `false`); an
-// XWayland session (WSLg, most compositors' X11 compat) is the supported
-// path. Native Wayland layer-shell is out of scope for Stage6.
+// The explicit linux-x11-window-validation feature enables the Openbox/X11
+// validation build. Ordinary builds keep the desktop hardware gate closed.
+// Native Wayland windows have no XID, including sessions that also export an
+// XWayland DISPLAY. Neither foreground reads nor overlay writes run for them.
 //
 // Shadow suppression is deliberately a documented no-op: the Windows policy
 // fights DWM artifacts, while Linux shadows come from the compositor
@@ -33,13 +23,22 @@ use tauri::WebviewWindow;
 
 use crate::window::PlatformWindowPolicy;
 
-/// STAGE6 validation gate for the Linux window policy. `false` = keep the
-/// exact stub behavior of earlier builds (`Ok(())`, `false`) without touching
-/// X11; `true` = run the EWMH implementation in [`ewmh`]. Flip only together
-/// with recorded real-desktop validation evidence (and the gate test below).
+/// Ordinary releases stay gated pending physical window-manager validation.
 const LINUX_WINDOW_VALIDATED: bool = false;
+const LINUX_WINDOW_ENABLED: bool =
+    LINUX_WINDOW_VALIDATED || cfg!(feature = "linux-x11-window-validation");
 
 pub struct LinuxPolicy;
+
+#[cfg(target_os = "linux")]
+pub(crate) fn policy_support<R: tauri::Runtime>(
+    window: Option<&WebviewWindow<R>>,
+) -> crate::types::WindowPolicySupport {
+    if !LINUX_WINDOW_ENABLED || window.and_then(ewmh::window_xid).is_none() {
+        return Default::default();
+    }
+    ewmh::advertised_policy().unwrap_or_default()
+}
 
 #[cfg(target_os = "linux")]
 impl PlatformWindowPolicy for LinuxPolicy {
@@ -52,7 +51,7 @@ impl PlatformWindowPolicy for LinuxPolicy {
     }
 
     fn apply_tool_style(window: &WebviewWindow) -> Result<(), String> {
-        if !LINUX_WINDOW_VALIDATED {
+        if !LINUX_WINDOW_ENABLED {
             return Ok(());
         }
         ewmh::apply_tool_style_for_xid(ewmh::window_xid(window));
@@ -60,18 +59,18 @@ impl PlatformWindowPolicy for LinuxPolicy {
     }
 
     fn set_z_order(window: &WebviewWindow, floating: bool) -> Result<(), String> {
-        if !LINUX_WINDOW_VALIDATED {
+        if !LINUX_WINDOW_ENABLED {
             return Ok(());
         }
         ewmh::set_z_order_for_xid(ewmh::window_xid(window), floating);
         Ok(())
     }
 
-    fn foreground_is_fullscreen() -> bool {
-        if !LINUX_WINDOW_VALIDATED {
+    fn foreground_is_fullscreen(window: &WebviewWindow) -> bool {
+        if !LINUX_WINDOW_ENABLED {
             return false;
         }
-        ewmh::foreground_is_fullscreen()
+        ewmh::foreground_is_fullscreen_for_xid(ewmh::window_xid(window))
     }
 }
 
@@ -88,7 +87,7 @@ impl PlatformWindowPolicy for LinuxPolicy {
         Ok(())
     }
 
-    fn foreground_is_fullscreen() -> bool {
+    fn foreground_is_fullscreen(_window: &WebviewWindow) -> bool {
         false
     }
 }
@@ -104,6 +103,7 @@ impl PlatformWindowPolicy for LinuxPolicy {
 /// socket, bounded overall by [`X11_EXCHANGE_TIMEOUT`].
 #[cfg(target_os = "linux")]
 mod ewmh {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -277,8 +277,12 @@ mod ewmh {
     /// client windows — mirroring the Windows policy's desktop/shell-window
     /// exclusion, conservatively.
     #[must_use]
-    pub(super) fn active_window_candidate(active: Window, root: Window) -> Option<Window> {
-        if active == 0 || active == root {
+    pub(super) fn active_window_candidate(
+        active: Window,
+        root: Window,
+        overlay: Window,
+    ) -> Option<Window> {
+        if active == 0 || active == root || active == overlay {
             return None;
         }
         Some(active)
@@ -306,6 +310,27 @@ mod ewmh {
     // Bounded X11 exchange
     // -----------------------------------------------------------------------
 
+    /// A blocked X server may outlive the caller's timeout. Keep only one
+    /// exchange in flight, including while such a worker is unwinding.
+    static EXCHANGE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+    pub(super) struct ExchangePermit<'a>(&'a AtomicBool);
+
+    impl<'a> ExchangePermit<'a> {
+        pub(super) fn acquire(active: &'a AtomicBool) -> Option<Self> {
+            active
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .ok()
+                .map(|_| Self(active))
+        }
+    }
+
+    impl Drop for ExchangePermit<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+
     /// Run one complete X11 exchange (connect, requests, replies) on a worker
     /// thread, waiting at most [`X11_EXCHANGE_TIMEOUT`]. `None` covers every
     /// failure: no `$DISPLAY`, connection refused, a hung or broken server, X
@@ -318,6 +343,7 @@ mod ewmh {
     where
         T: Send + 'static,
     {
+        let permit = ExchangePermit::acquire(&EXCHANGE_ACTIVE)?;
         let (sender, receiver) = mpsc::channel();
         let worker = std::thread::Builder::new()
             .name("glance-x11-policy".to_string())
@@ -326,6 +352,7 @@ mod ewmh {
                 // every failure so the receiving side can only ever observe
                 // success or timeout.
                 let outcome = exchange_on_fresh_connection(exchange);
+                drop(permit);
                 // The receiving side may already have timed out and gone.
                 let _ = sender.send(outcome);
             });
@@ -414,9 +441,41 @@ mod ewmh {
     /// implements rwh 0.6 `HasWindowHandle` for `WebviewWindow`; on the
     /// X11/XWayland GTK backend that handle carries the XID as a cached
     /// toolkit value — no X round trip happens here.
-    pub(super) fn window_xid(window: &WebviewWindow) -> Option<Window> {
+    pub(super) fn window_xid<R: tauri::Runtime>(window: &WebviewWindow<R>) -> Option<Window> {
         let handle = window.window_handle().ok()?;
         xid_from_raw_window_handle(handle.as_raw())
+    }
+
+    fn supported_atoms(connection: &RustConnection, root: Window) -> Option<Vec<Atom>> {
+        let supported = intern_existing_atom(connection, "_NET_SUPPORTED")?;
+        read_atom_list(connection, root, supported)
+    }
+
+    fn advertised(connection: &RustConnection, supported: &[Atom], name: &str) -> bool {
+        intern_existing_atom(connection, name).is_some_and(|atom| supported.contains(&atom))
+    }
+
+    pub(super) fn advertised_policy() -> Option<crate::types::WindowPolicySupport> {
+        with_x11_exchange(|connection, root| {
+            let supported = supported_atoms(connection, root)?;
+            let always_float = [
+                NAME_NET_WM_STATE,
+                NAME_NET_WM_STATE_ABOVE,
+                NAME_NET_WM_STATE_BELOW,
+            ]
+            .iter()
+            .all(|name| advertised(connection, &supported, name));
+            // Parking the overlay needs the stacking states even if the WM
+            // can independently identify a fullscreen X11 client.
+            let avoid_fullscreen = always_float
+                && [NAME_NET_ACTIVE_WINDOW, NAME_NET_WM_STATE_FULLSCREEN]
+                    .iter()
+                    .all(|name| advertised(connection, &supported, name));
+            Some(crate::types::WindowPolicySupport {
+                always_float,
+                avoid_fullscreen,
+            })
+        })
     }
 
     /// Apply the tool-window style: replace `_NET_WM_WINDOW_TYPE` with
@@ -486,6 +545,14 @@ mod ewmh {
             let above = intern_existing_atom(connection, ZOrderState::Above.atom_name())?;
             let below = intern_existing_atom(connection, ZOrderState::Below.atom_name())?;
 
+            let supported = supported_atoms(connection, root)?;
+            if ![state, above, below]
+                .iter()
+                .all(|atom| supported.contains(atom))
+            {
+                return None;
+            }
+
             for transition in z_order_transitions(floating) {
                 let property_atom = match transition.state {
                     ZOrderState::Above => above,
@@ -513,14 +580,17 @@ mod ewmh {
     /// non-EWMH window manager, no active window, an unreadable state list —
     /// conservatively reports `false` (the same answer the Windows policy
     /// gives for desktop/shell/own-process foregrounds).
-    pub(super) fn foreground_is_fullscreen() -> bool {
-        with_x11_exchange(|connection, root| {
+    pub(super) fn foreground_is_fullscreen_for_xid(xid: Option<Window>) -> bool {
+        let Some(overlay) = xid else {
+            return false;
+        };
+        with_x11_exchange(move |connection, root| {
             let active_property = intern_existing_atom(connection, NAME_NET_ACTIVE_WINDOW)?;
             let state_property = intern_existing_atom(connection, NAME_NET_WM_STATE)?;
             let fullscreen = intern_existing_atom(connection, NAME_NET_WM_STATE_FULLSCREEN)?;
 
             let active = read_window_word(connection, root, active_property)?;
-            let window = active_window_candidate(active, root)?;
+            let window = active_window_candidate(active, root, overlay)?;
             let states = read_atom_list(connection, window, state_property)?;
             Some(state_list_is_fullscreen(&states, fullscreen))
         })
@@ -542,23 +612,19 @@ mod tests {
         NAME_NET_WM_WINDOW_TYPE_UTILITY, NET_WM_SOURCE_APPLICATION, NET_WM_STATE_ADD,
         NET_WM_STATE_REMOVE,
     };
-    use super::LINUX_WINDOW_VALIDATED;
+    use super::{LINUX_WINDOW_ENABLED, LINUX_WINDOW_VALIDATED};
     use raw_window_handle::{
         RawWindowHandle, WaylandWindowHandle, XcbWindowHandle, XlibWindowHandle,
     };
     use x11rb::protocol::xproto::CLIENT_MESSAGE_EVENT;
 
     #[test]
-    fn gate_keeps_the_policy_at_stub_behavior() {
-        // STAGE6 contract: until real-desktop validation is recorded, the
-        // policy must keep the exact stub behavior — Ok(()) and false —
-        // without touching X11. A `WebviewWindow` cannot be constructed
-        // headlessly, so the trait methods cannot be invoked from this test;
-        // the contract is pinned structurally (the gate check above precedes
-        // every X11 call) plus by this const assertion. Flipping
-        // LINUX_WINDOW_VALIDATED requires updating this test together with
-        // the validation evidence.
+    fn only_validation_builds_enable_ewmh() {
         assert!(!LINUX_WINDOW_VALIDATED);
+        assert_eq!(
+            LINUX_WINDOW_ENABLED,
+            cfg!(feature = "linux-x11-window-validation")
+        );
     }
 
     #[test]
@@ -690,10 +756,12 @@ mod tests {
     #[test]
     fn active_window_zero_and_root_are_not_clients() {
         let root = 0x3a;
-        assert_eq!(active_window_candidate(0, root), None);
-        assert_eq!(active_window_candidate(root, root), None);
+        let overlay = 0x1200_0042;
+        assert_eq!(active_window_candidate(0, root, overlay), None);
+        assert_eq!(active_window_candidate(overlay, root, overlay), None);
+        assert_eq!(active_window_candidate(root, root, overlay), None);
         assert_eq!(
-            active_window_candidate(0x1200_0055, root),
+            active_window_candidate(0x1200_0055, root, overlay),
             Some(0x1200_0055)
         );
     }
@@ -737,11 +805,22 @@ mod tests {
     }
 
     #[test]
+    fn subsequent_exchanges_wait_for_the_previous_worker_to_release_its_connection() {
+        let busy = std::sync::atomic::AtomicBool::new(false);
+        let first = super::ewmh::ExchangePermit::acquire(&busy).unwrap();
+        assert!(super::ewmh::ExchangePermit::acquire(&busy).is_none());
+        assert!(super::ewmh::ExchangePermit::acquire(&busy).is_none());
+        drop(first);
+        assert!(super::ewmh::ExchangePermit::acquire(&busy).is_some());
+    }
+
+    #[test]
     fn wayland_or_handleless_sessions_do_nothing() {
         // Without an XID (native Wayland, or the raw handle being
         // unavailable) the setters must complete immediately, successfully,
         // and without ever opening an X11 connection — the None path
         // short-circuits before the exchange helper runs.
+        assert!(!super::ewmh::foreground_is_fullscreen_for_xid(None));
         apply_tool_style_for_xid(None);
         set_z_order_for_xid(None, true);
         set_z_order_for_xid(None, false);

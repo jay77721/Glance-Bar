@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import "../../styles/showcase.css";
 import type { HubMode, HubStoreState } from "@/entities";
+import { createMockUpdateProvider } from "@/providers/impl/mock/mockUpdateProvider";
 
 import { EventPlaygroundPanel } from "./components/EventPlaygroundPanel";
 import { FluentStyleGuide } from "./components/FluentStyleGuide";
@@ -33,7 +34,7 @@ import {
 } from "../../state/hubScenarios";
 import { createHubEventBus } from "../../state/hubState";
 
-type ProviderDemoId = "music" | "ai" | "download" | "notification";
+type ProviderDemoId = "music" | "ai" | "download" | "notification" | "update";
 
 type ActiveProviderDemo = {
   provider: HubProvider;
@@ -102,6 +103,7 @@ export function ShowcasePage() {
     const providerById: Record<ProviderDemoId, () => HubProvider> = {
       music: () => createMockMusicProvider(options),
       ai: () => createMockAiTaskProvider(options),
+      update: () => createMockUpdateProvider(options),
       download: () => createMockDownloadProvider(options),
       notification: () => createMockNotificationProvider(options),
     };
@@ -301,6 +303,7 @@ export function ShowcasePage() {
                 activeProviderLabel={activeProviderLabel}
                 onProviderMusic={() => triggerProviderDemo("music")}
                 onProviderAi={() => triggerProviderDemo("ai")}
+                onProviderUpdate={() => triggerProviderDemo("update")}
                 onProviderDownload={() => triggerProviderDemo("download")}
                 onProviderNotification={() => triggerProviderDemo("notification")}
                 onProviderStop={stopProviderDemo}

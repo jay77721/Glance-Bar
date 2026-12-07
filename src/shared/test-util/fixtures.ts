@@ -83,11 +83,9 @@ export function mockClipboardState(
 ): DesktopClipboardState {
   return {
     kind: "clipboard",
-    title: "Copied Content",
-    subtitle: "Clipboard Update",
+    title: "Copied",
+    subtitle: "",
     source: "mock",
-    copiedText: "https://github.com/example",
-    detail: "From browser",
     accent: "blue",
     sourceHealth: mockSourceHealth({ kind: "clipboard", quality: "app-owned" }),
     ...overrides,

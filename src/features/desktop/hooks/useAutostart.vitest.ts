@@ -107,4 +107,41 @@ describe("useAutostart", () => {
     expect(autostartMocks.set).toHaveBeenNthCalledWith(2, false);
     expect(result.current.autostartEnabled).toBe(false);
   });
+  it("keeps an older rejected write from reporting an error for a pending retry", async () => {
+    autostartMocks.get.mockResolvedValue(false);
+    let finishFirst!: (success: boolean) => void;
+    let finishSecond!: (success: boolean) => void;
+    autostartMocks.set
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finishFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finishSecond = resolve;
+          }),
+      );
+    const { result } = renderHook(() => useAutostart());
+    await act(async () => {});
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    await act(async () => {
+      first = result.current.toggleAutostart();
+      second = result.current.toggleAutostart();
+    });
+    await act(async () => {
+      finishFirst(false);
+      await first;
+    });
+    expect(result.current.autostartWriteFailed).toBe(false);
+    await act(async () => {
+      finishSecond(true);
+      await second;
+    });
+    expect(result.current.autostartWriteFailed).toBe(false);
+    expect(result.current.autostartEnabled).toBe(false);
+  });
 });

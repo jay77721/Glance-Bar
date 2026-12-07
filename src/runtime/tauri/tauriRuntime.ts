@@ -7,14 +7,15 @@ import type {
   GuestProviderSourceHealthMap,
   GuestProviderSourceQuality,
   HubEvent,
-  MediaSessionCode,
+  MediaSessionObservation,
 } from "@/entities";
 
 import {
   isFiniteNumber,
-  isOptionalNumber,
+  isOptionalNonNegativeNumber,
   isRecord,
   parseHubEvents,
+  parseMediaSupportedActions,
   snapshotHubEvent,
 } from "../../shared/lib/runtimeGuards";
 
@@ -94,17 +95,7 @@ type TauriGuestProviderCapabilitiesResult =
       diagnostic: TauriRuntimeDiagnostic;
     };
 
-export type TauriMediaSessionStatus = {
-  available: boolean;
-  playbackStatus: "playing" | "paused" | "unavailable" | "unsupported";
-  progress: number;
-  positionMs?: number;
-  durationMs?: number;
-  title?: string;
-  artist?: string;
-  code: MediaSessionCode;
-  checkedAt: number;
-};
+export type TauriMediaSessionStatus = MediaSessionObservation;
 
 type TauriMediaSessionResult =
   | {
@@ -516,12 +507,14 @@ function createMediaSessionHubEvent(status: TauriMediaSessionStatus): HubEvent |
     progress: status.progress,
     payload: {
       title: "Media session",
+      ...(status.controllable !== undefined && { controllable: status.controllable }),
+      ...(status.supportedActions && { supportedActions: status.supportedActions }),
       subtitle,
       time: formatMediaTime(status.positionMs, status.durationMs),
       progress: status.progress,
     },
     metadata: {
-      provider: "windows-media-session",
+      provider: "native-media-session",
       privacy: "coarse",
     },
   };
@@ -648,25 +641,31 @@ function parseMediaSessionStatus(value: unknown): TauriMediaSessionStatus | unde
     return undefined;
   }
 
+  const supportedActions = parseMediaSupportedActions(value.supportedActions);
+  const positionMs = value.positionMs ?? undefined;
+  const durationMs = value.durationMs ?? undefined;
   if (
     typeof value.available !== "boolean" ||
+    (value.supportedActions !== undefined && !supportedActions) ||
+    (value.controllable !== undefined && typeof value.controllable !== "boolean") ||
     !isMediaPlaybackStatus(value.playbackStatus) ||
     !isFiniteNumber(value.progress) ||
     !isMediaSessionCode(value.code) ||
+    (value.code === "unsupported" && value.available) ||
     !isFiniteNumber(value.checkedAt) ||
-    !isOptionalNumber(value.positionMs) ||
-    !isOptionalNumber(value.durationMs)
+    !isOptionalNonNegativeNumber(positionMs) ||
+    !isOptionalNonNegativeNumber(durationMs)
   ) {
     return undefined;
   }
 
-  const positionMs = isFiniteNumber(value.positionMs) ? value.positionMs : undefined;
-  const durationMs = isFiniteNumber(value.durationMs) ? value.durationMs : undefined;
   const title = typeof value.title === "string" ? value.title : undefined;
   const artist = typeof value.artist === "string" ? value.artist : undefined;
 
   return {
     available: value.available,
+    ...(value.controllable !== undefined && { controllable: value.controllable }),
+    ...(supportedActions && { supportedActions }),
     playbackStatus: value.playbackStatus,
     progress: Math.max(0, Math.min(100, Math.round(value.progress))),
     positionMs,

@@ -1,0 +1,54 @@
+name: Frozen Windows media player validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["validation/windows-media/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  media:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build independent Windows session and window observer
+        shell: pwsh
+        run: dotnet build scripts/fixtures/windows-media/MediaObserver.csproj -c Release -o "$env:RUNNER_TEMP/glance-media-observer"
+      - name: Download the frozen installer and identity manifest
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46658775729
+          artifact-ids: 15492654951
+          merge-multiple: true
+          path: output/downloaded-candidate
+      - name: Observe Chrome and Edge playback on the installed RC1 desktop
+        shell: pwsh
+        run: |
+          # The stock Server 2022 image leaves both user-session audio services stopped.
+          Start-Service -Name AudioEndpointBuilder
+          Start-Service -Name Audiosrv
+          Get-Service -Name Audiosrv,AudioEndpointBuilder | Format-Table Name,Status,StartType | Out-Host
+          Write-Host "Windows sound devices: $(@(Get-CimInstance Win32_SoundDevice).Count)"
+          ./scripts/windows-installer-smoke.ps1 -CandidateCommit 'f4a97300772e336dc0f92eacdfcbd1ca90839713' -InstallerName 'Glance Bar_1.0.0_x64-setup.exe' -InstallerSha256 '5045EBF4D3A41ABAD52A1E01AD301D7F68B20F19EABC2608D1048AE0ECB5A287' -MediaObserver "$env:RUNNER_TEMP/glance-media-observer/MediaObserver.dll"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc1-windows-media-${{ github.run_attempt }}
+          path: |
+            output/windows-installer-smoke.txt
+            output/windows-media-*.txt
+            output/windows-media-*.json
+          if-no-files-found: warn

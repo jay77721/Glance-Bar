@@ -1,0 +1,109 @@
+name: Windows candidate
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "candidate-build/**"
+
+permissions:
+  contents: read
+
+jobs:
+  precheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install build and browser dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libglib2.0-dev
+          npm ci
+          npx --no-install playwright install --with-deps chromium
+      - name: Run the twelve release gates
+        shell: bash
+        run: |
+          mkdir -p output/release-precheck
+          node scripts/release-precheck.mjs 2>&1 | tee output/release-precheck/transcript.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: precheck-${{ github.sha }}-attempt${{ github.run_attempt }}
+          path: output/release-precheck/
+          if-no-files-found: warn
+
+  package:
+    needs: precheck
+    outputs:
+      installer-id: ${{ steps.publish.outputs.artifact-id }}
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Build the x64 NSIS installer
+        run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
+      - name: Record installer identity
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe' -File)
+          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
+          $installer = $installers[0]
+          $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash
+          $out = New-Item -ItemType Directory -Path output/windows-candidate -Force
+          Copy-Item -LiteralPath $installer.FullName -Destination $out.FullName
+          @("Commit: $env:GITHUB_SHA", "Installer: $($installer.Name)", "SHA256: $hash") |
+            Set-Content (Join-Path $out.FullName 'candidate.txt') -Encoding utf8
+          Get-Content (Join-Path $out.FullName 'candidate.txt') | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+      - id: publish
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-${{ github.sha }}-attempt${{ github.run_attempt }}
+          path: output/windows-candidate/
+          if-no-files-found: error
+
+  installer-smoke:
+    needs: package
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.package.outputs.installer-id }}
+          merge-multiple: true
+          path: output/downloaded-candidate
+      - name: Install, launch and uninstall the published candidate
+        shell: pwsh
+        run: ./scripts/windows-installer-smoke.ps1 -KeyboardRecall
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-install-smoke-${{ github.sha }}-attempt${{ github.run_attempt }}
+          path: output/windows-installer-smoke.txt
+          if-no-files-found: warn

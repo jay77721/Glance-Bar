@@ -23,15 +23,15 @@ export function UpdateStatusTemplate({ state }: UpdateStatusTemplateProps) {
 
   const handleInstall = useCallback(async () => {
     const result = await installUpdate();
-    if (result && !result.success) {
+    if (!result?.success) {
       showToast(t("update.installFailed"));
     }
   }, [showToast, t]);
 
   return (
     <>
-      <div className="product-status-icon product-status-icon-update" aria-hidden="true">
-        <RefreshCw size={20} strokeWidth={2.2} />
+      <div className="product-status-icon product-status-icon-update">
+        <RefreshCw size={20} strokeWidth={2.2} aria-hidden="true" />
         <GuestSourceHealthIndicator sourceHealth={state.sourceHealth} />
       </div>
       <DesktopStatusTemplateFrame

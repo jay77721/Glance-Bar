@@ -1,0 +1,45 @@
+name: Standard Linux packaged clipboard
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [test/linux-packaged-clipboard]
+    paths:
+      - scripts/smoke-linux-clipboard.py
+      - .github/workflows/linux-clipboard-smoke.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  clipboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the standard package
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46717019443
+          artifact-ids: 15524537063
+          merge-multiple: true
+          path: package
+      - name: Verify and install the existing Debian package
+        working-directory: package
+        run: |
+          test "$(cat commit.txt)" = e0f4099a53a24b410a11d5ef317a809635aabb2e
+          printf '%s  %s\n' 8ebafcad2e71c7c91a57c3013c22275af710a12d6b808bbf82d9a541c3cd2f5b 'Glance Bar_1.0.0_amd64.deb' | sha256sum --check
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends './Glance Bar_1.0.0_amd64.deb' webkit2gtk-driver xvfb xauth dbus-x11 python3-gi gir1.2-gtk-3.0
+          dpkg-query -S /usr/bin/glance-bar
+      - name: Observe the installed clipboard through WebKit and GTK
+        run: /usr/bin/python3 scripts/smoke-linux-clipboard.py /usr/bin/glance-bar
+      - name: Purge the installed package
+        if: always()
+        run: |
+          if dpkg-query -S /usr/bin/glance-bar >/dev/null 2>&1; then
+            sudo apt-get purge -y glance-bar
+          fi
+          test ! -e /usr/bin/glance-bar

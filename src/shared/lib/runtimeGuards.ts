@@ -1,4 +1,4 @@
-import type { HubEvent } from "@/entities";
+import type { ClipboardPayload, HubEvent, MediaSupportedActions } from "@/entities";
 
 /**
  * Type guard: checks if a value is a non-null, non-array object.
@@ -21,11 +21,37 @@ export function isOptionalNumber(value: unknown): boolean {
   return value === undefined || isFiniteNumber(value);
 }
 
+export function isOptionalNonNegativeNumber(value: unknown): value is number | undefined {
+  return value === undefined || (isFiniteNumber(value) && value >= 0);
+}
+
 /**
  * Checks if a value is undefined or a record.
  */
 export function isOptionalRecord(value: unknown): boolean {
   return value === undefined || isRecord(value);
+}
+
+export function parseMediaSupportedActions(value: unknown): MediaSupportedActions | undefined {
+  if (!isRecord(value)) return undefined;
+  const { play, pause, previous, next } = value;
+  if (
+    typeof play !== "boolean" ||
+    typeof pause !== "boolean" ||
+    typeof previous !== "boolean" ||
+    typeof next !== "boolean"
+  )
+    return undefined;
+  return { play, pause, previous, next };
+}
+
+/** Allow only the timestamp, including when an older producer supplies text. */
+export function parseClipboardNotice(value: unknown): ClipboardPayload | undefined {
+  if (!isRecord(value)) return undefined;
+  const { copiedAt } = value;
+  return typeof copiedAt === "number" && Number.isSafeInteger(copiedAt) && copiedAt > 0
+    ? { copiedAt }
+    : undefined;
 }
 
 /**
@@ -34,7 +60,12 @@ export function isOptionalRecord(value: unknown): boolean {
 export function snapshotHubEvent(event: HubEvent): HubEvent {
   return {
     ...event,
-    payload: event.payload ? { ...event.payload } : undefined,
+    payload:
+      event.type === "clipboard"
+        ? parseClipboardNotice(event.payload)
+        : event.payload
+          ? { ...event.payload }
+          : undefined,
     metadata: event.metadata ? { ...event.metadata } : undefined,
   };
 }
@@ -121,7 +152,12 @@ export function parseHubEvent(value: unknown): HubEvent | undefined {
     createdAt: value.createdAt,
     ...(value.expiresAt !== undefined && { expiresAt: value.expiresAt as number }),
     ...(value.progress !== undefined && { progress: value.progress as number }),
-    ...(value.payload !== undefined && { payload: value.payload as HubEvent["payload"] }),
+    ...(value.payload !== undefined && {
+      payload:
+        value.type === "clipboard"
+          ? parseClipboardNotice(value.payload)
+          : (value.payload as HubEvent["payload"]),
+    }),
     ...(value.metadata !== undefined && { metadata: value.metadata as Record<string, unknown> }),
   };
 }
@@ -157,4 +193,8 @@ export function clampProgress(value: number | undefined, fallback = 0): number {
     return fallback;
   }
   return Math.max(0, Math.min(100, value));
+}
+
+export function isDownloadCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000;
 }

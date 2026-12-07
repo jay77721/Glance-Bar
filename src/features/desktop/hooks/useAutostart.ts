@@ -7,6 +7,7 @@ import {
 
 export type UseAutostartResult = {
   autostartEnabled: boolean;
+  autostartWriteFailed: boolean;
   toggleAutostart: () => Promise<void>;
 };
 
@@ -20,6 +21,7 @@ export type UseAutostartResult = {
  */
 export function useAutostart(): UseAutostartResult {
   const [autostartEnabled, setAutostartEnabled] = useState(false);
+  const [autostartWriteFailed, setAutostartWriteFailed] = useState(false);
   const mutationVersionRef = useRef(0);
   const nativeAutostartRef = useRef(false);
   const requestedAutostartRef = useRef(false);
@@ -52,6 +54,7 @@ export function useAutostart(): UseAutostartResult {
   }, [commitAutostartEnabled]);
 
   const toggleAutostart = useCallback(async () => {
+    setAutostartWriteFailed(false);
     const nextValue = !requestedAutostartRef.current;
     requestedAutostartRef.current = nextValue;
     const mutationVersion = ++mutationVersionRef.current;
@@ -73,9 +76,10 @@ export function useAutostart(): UseAutostartResult {
     // change — keeps the toggle honest on IPC failure. Ignore late results
     // from an older click so a rapid double-toggle cannot undo a newer one.
     if (mutationVersion === mutationVersionRef.current) {
+      setAutostartWriteFailed(!success);
       commitAutostartEnabled(success ? nextValue : nativeAutostartRef.current);
     }
   }, [commitAutostartEnabled]);
 
-  return { autostartEnabled, toggleAutostart };
+  return { autostartEnabled, autostartWriteFailed, toggleAutostart };
 }

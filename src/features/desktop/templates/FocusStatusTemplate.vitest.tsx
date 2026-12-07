@@ -19,7 +19,7 @@ describe("FocusStatusTemplate", () => {
     render(<FocusStatusTemplate state={state} />);
 
     // quality: "native" → translates to "Native" in English
-    expect(screen.getByText("Native")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Native" })).toBeInTheDocument();
   });
 
   it("renders the eyebrow text", () => {
@@ -85,7 +85,7 @@ describe("FocusStatusTemplate", () => {
     );
 
     expect(screen.queryByRole("button", { name: /stop session/i })).not.toBeInTheDocument();
-    expect(screen.getByText("Unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Unavailable" })).toBeInTheDocument();
   });
 
   it("hides the stop action after the focus session ends", () => {

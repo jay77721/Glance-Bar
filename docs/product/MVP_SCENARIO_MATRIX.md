@@ -19,17 +19,19 @@ Traceability notes point to the current implementation so product intent can be 
 
 ### 1.1 Media
 
-The bar tells the user what is playing and offers playback control.
+The bar shows the observed media session and offers playback controls when the source supports them.
 
 | Aspect | Definition |
 |---|---|
 | **Source** | A media session reported by the system (real provider) or, when no system session is present, the mock music provider. The real provider takes priority over the mock. |
-| **Display** | Track title, artist, a progress bar, and an elapsed/total time label when the player exposes a timeline. A small health badge indicates whether the data is live from the system, from the app, or unavailable. Controls for previous, play/pause, and next sit above the progress bar. |
-| **Expiry** | The media state is shown while a session is active. When nothing is playing (or the session is paused/stopped), media is no longer an active state and the bar moves on. |
-| **Actions** | Previous track, play/pause, next track. |
-| **Fallback** | When a player is detected but reports it cannot be controlled or has no usable data, the bar shows a **"No player detection"** state and disables the playback controls rather than showing misleading live info. When no player is present at all, media simply is not an active state and the bar falls back to the next useful state. |
+| **Display** | The compact card shows the track title and artist and exposes both to screen readers. It shows a progress bar and an elapsed/total time label when the player exposes a timeline. A small health badge indicates whether the data is live from the system, from the app, or unavailable. A read-only session keeps its playback details and timeline visible. When the player pauses and still reports the track, the card keeps its title and artist. An untitled paused session displays the localized Media label. |
+| **Expiry** | A reported session can appear while playing or paused. When the provider withdraws the session, the bar returns to the next eligible card. |
+| **Actions** | Windows reports separate `play`, `pause`, `previous` and `next` booleans in the optional `supportedActions` field on initial reads and media events. The card shows the current play or pause action and each skip action only when enabled. The native command rechecks the selected session before dispatch. Read-only observations expose no transport controls. Older Windows payloads and showcase fixtures retain their existing controls. |
+| **Fallback** | If a detected player has no usable playback data, the bar shows **"No player detection"**. When no player is present at all, media simply is not an active state and the bar falls back to the next useful state. |
 
 > Traceability: aggregation `src/state/desktopStatusAggregation.ts:255-262` (real media takes priority over mock music); template `src/features/desktop/templates/MediaStatusTemplate.tsx:41-119` (unavailable badge + disabled controls); health indicator `GuestSourceHealthIndicator.tsx`.
+
+On Windows Server 2022, the post-RC development installer built from `0876235795bcd9f38a9459be82833b33d100a6c7` had SHA-256 `8128167D1FBA735E5FD715036501F8349451DB8E09506C63AC12E87D8D32BC61`. Its Chrome and Edge media cards omitted both unsupported skip buttons. The installed Pause and Play controls changed Chrome's actual playback, and the Rust command refused both skip operations against that live session. [Native job](https://github.com/Team-Novara/Glance-Bar/actions/runs/46711233562/job/142870961625) · [Session and installer evidence](https://github.com/Team-Novara/Glance-Bar/actions/runs/46711233562/artifacts/15521883318)
 
 ### 1.2 Downloads
 
@@ -51,8 +53,8 @@ The bar shows an active focus/work session and offers a way to end it.
 
 | Aspect | Definition |
 |---|---|
-| **Source** | The system Focus Assist / focus session state (real provider) or a mock fallback. |
-| **Display** | A focus label, a session label (for example the profile name and duration), a detail line (for example time remaining), and a health badge. The Stop action appears only when the native observation explicitly reports that control is supported. |
+| **Source** | Windows Focus Assist, the observed quiet-mode setting in a Linux validation build, or a showcase fixture. |
+| **Display** | The native card shows focus status, the observed profile when present, and a health badge. A quiet-mode boolean supplies no duration or progress. On Windows a readable, write-protected QuietHours setting still displays Focus. Stop is available only when the native reader recognizes the setting and has write access. |
 | **Expiry** | The active focus state remains visible while a session is active. An active-to-inactive transition may show a neutral **"Focus session ended"** card for a bounded window, then the bar returns to the next useful state. |
 | **Actions** | Stop session only while the observation is active and controllable. No action is shown after completion or when the provider is observation-only. |
 | **Fallback** | When the focus provider is unavailable or unsupported, it reports that capability fact and does not invent an active session. If a supported Stop action fails, the bar shows a **"Couldn't stop focus session"** message while retaining the last good active state. |
@@ -90,7 +92,7 @@ Each MVP state must handle six scenarios. **Every scenario below is testable**: 
 
 | # | Scenario | Given | Expected bar behavior |
 |---|---|---|---|
-| M1 | **Normal** | A media session is playing and the provider reports healthy live data. | Shows title, artist, progress bar, and time label (when available). Play/pause reflects the current state. Health badge reads **Native**. If no higher-priority state is active, media alternates with the resident card (media 15s, resident 8s). |
+| M1 | **Normal** | A media session is playing and the provider reports healthy live data. | Shows title, artist, progress bar, and time label (when available). On a controllable session, play/pause reflects the current state. Health badge reads **Native**. If no higher-priority state is active, media alternates with the resident card (media 15s, resident 8s). |
 | M2 | **Empty** | Nothing is playing; no mock music is active. | Media is not an active state. The bar does **not** show a media card; it falls back to the next active state, or to resident. |
 | M3 | **Unavailable** | A player is detected but reports it is unavailable or unsupported (no usable session data). | Shows the **"No player detection"** state. Playback controls are **disabled**. The bar must **not** present invented track info as if it were live. |
 | M4 | **Completion** | Playback stops (track ends or player closes). | Media is no longer active. The bar returns to the next useful state (typically resident). No stale "now playing" card remains. |
@@ -101,7 +103,7 @@ Each MVP state must handle six scenarios. **Every scenario below is testable**: 
 
 | # | Scenario | Given | Expected bar behavior |
 |---|---|---|---|
-| D1 | **Normal** | A download is in progress and the Windows observer reports an active temporary file. | Shows the active download count, a detail line, an indeterminate progress rail, and a Native health badge. No browser-control buttons are shown. |
+| D1 | **Normal** | A browser writes a temporary file in the Windows Downloads known folder, including a location moved through Explorer. | Shows the active download count, a detail line, an indeterminate progress rail, and a Native health badge. No browser-control buttons are shown. |
 | D2 | **Empty** | No download task exists. | Download is not an active state. The bar does **not** show a download card; it falls back to the next active state, or to resident. |
 | D3 | **Unavailable** | The Downloads directory cannot be read, or the provider reports unsupported monitoring. | The provider reports an unavailable/degraded health fact. The bar does not show invented download activity or controls. |
 | D4 | **Completion** | A temporary download file is replaced by a final file and the observer can confirm the transition. | A bounded **"Download complete"** outcome may be surfaced. If the transition cannot be confirmed, use D5's neutral ended state instead. |
@@ -109,6 +111,8 @@ Each MVP state must handle six scenarios. **Every scenario below is testable**: 
 | D6 | **Malformed** | The native event has an unknown status/code, invalid count, invalid timestamp, or non-finite progress. | The runtime drops the event and retains the last safe state; no broken percentage, raw error, or fake live state is shown. |
 
 > Note on D4/D5: the current Windows folder observer can prove activity and an unknown ending. It must not label a disappearing temporary file as successful completion. A future browser-integrated provider may add exact progress, confirmed completion, and controls behind a separate capability contract.
+
+The post-RC1 Windows reader also passed a redirected-folder test on Windows Server 2022 at `f3d2754`. A disposable profile used the Windows Shell API to move the known folder. The product observed one temporary file, then two, then an unknown end and idle. The test restored and checked the original Shell setting. [Native Windows run](https://github.com/Team-Novara/Glance-Bar/actions/runs/46693911440/job/142808514323)
 
 ### 2.3 Focus
 
@@ -119,7 +123,7 @@ Each MVP state must handle six scenarios. **Every scenario below is testable**: 
 | F3 | **Unavailable** | The focus provider cannot be reached or reports unsupported. | The capability is marked unavailable/unsupported and the bar does **not** invent a session or Stop action. |
 | F4 | **Completion** | The focus session changes from active to inactive. | A neutral **"Focus session ended"** card is shown for a bounded window without a Stop action, then the bar returns to the next useful state. |
 | F5 | **Failure** | The user presses stop and the session cannot be stopped. | The bar shows a **"Couldn't stop focus session"** message. The last good state remains visible. |
-| F6 | **Malformed** | The provider reports a session with a missing profile name or detail. | Missing profile falls back to a generic "Focus Assist enabled" label; the card stays readable. No raw error or blank label is shown. |
+| F6 | **Malformed** | The provider reports a session with a missing profile name or detail. | Missing profile falls back to a generic "Focus mode enabled" label; the card stays readable. No raw error or blank label is shown. |
 
 > Traceability for fallbacks: aggregation `src/state/desktopStatusAggregation.ts:124-147` (focus profile fallback to `focusAssistEnabled`).
 
@@ -133,8 +137,8 @@ These are the six display-policy rules from the MVP plan ([MVP_LAUNCH_PLAN.md §
 
 - **Rule:** When the user selects a status manually, the bar pins that status for the configured preference window, then returns to automatic selection.
 - **Observable behavior:** After manual selection the chosen card stays on screen and is *not* immediately preempted by a higher-priority state. When the preference window elapses, automatic selection resumes and the bar may change to a higher-priority state if one is active.
-- **Preference window:** currently **80 seconds** (the runtime sets `preferredUntil = now + 20s × 4`; the scheduler treats anything within that window as still pinned).
-- **Traceability:** `src/features/desktop/hooks/useDesktopStatusRuntime.ts:186-190` (`setPreferred` while `preferredUntil > now`), `:206-226` (auto-clear on expiry); `src/runtime/scheduler/schedulerService.ts:144-154` (preferred-wins branch); `src/state/desktopStatusScheduler.ts:70-81`.
+- Each manual selection sets an exclusive deadline 20 seconds from the click. Selecting the same card again starts a fresh 20 seconds.
+- The live deadline is set in `useDesktopStatusRuntime.ts`. Both `schedulerService.ts` and `desktopStatusScheduler.ts` use `isPreferenceActive` to evaluate it.
 
 ### Situation 2 — Download complete/fail: surface promptly, bounded time, return
 
@@ -182,14 +186,18 @@ When more than one state is active at the same time, the bar shows the **highest
 | 4 | **Notification** | Latest foreground notification. |
 | 5 | **Download** | In-progress, completed, or failed transfer. |
 | 6 | **Media** | Playing media; alternates with resident when nothing above is active. |
-| 7 | **Clipboard** | Recently copied content. |
+| 7 | **Clipboard** | “Copied” for five seconds from the latest observed text copy. The notice contains no preview, source app or link action. |
 | 8 (lowest) | **Resident** | System performance; the default home / fallback. |
 
 > Traceability: `src/entities/status/config.ts:36-45` (`DESKTOP_STATUS_PRIORITY_ORDER`). This single list drives both the resolver snapshot path and the hook event path; the two must stay in sync.
 
+**Clipboard walkthrough on Windows.** With the bar closed, copy sample text, then start the bar and leave it idle. It should stay on Resident. Copy a sample URL while no higher-priority status is active. The bar should show “Copied.” After about three seconds copy the same URL again. The notice should expire about five seconds after that second observation. Clear the clipboard or copy an image and confirm the bar stays quiet. Record the timing and candidate commit in the report.
+
+The [hosted Windows walkthrough](../../.github/workflows/windows-focus-validation.yml) runs this sequence on the frozen installer in a disposable desktop. Its receipt records the candidate identity, visible card transitions and time from the repeated copy to Resident.
+
 ### 4.2 How conflicts resolve
 
-The scheduler applies these rules, in order, every time the bar re-evaluates (on each render and on a 250ms heartbeat):
+The live scheduler reevaluates when observations or selections change and on its 250ms heartbeat.
 
 1. **Manual selection wins while pinned.** If the user manually selected a state and the preference window has not elapsed, that state is shown regardless of priority. (Situation 1.)
 2. **Media/resident alternation is a special case.** When both media and resident are available and at least one is active, and *no* higher-priority state (focus, developer, update, notification, download) is active, the bar alternates **media 15s ↔ resident 8s** instead of locking onto one. (Situation 4.)
@@ -202,7 +210,7 @@ The scheduler applies these rules, in order, every time the bar re-evaluates (on
 ### 4.3 Asymmetry worth calling out
 
 - **Media dwells longer than resident** (15s vs 8s) on purpose: a playing session should get more screen time without making the resident card feel abandoned.
-- **Manual selection overrides priority** but is bounded (currently 80s) so the bar does not get stuck on a hand-picked state forever.
+- **Manual selection overrides priority** for 20 seconds from the latest selection. At the deadline the bar resumes automatic scheduling.
 - **Preemption is one-directional and time-bounded:** a higher-priority state can bump the current one only within 12s of its own activation; after that, the stability window protects the current card from being yanked away mid-view.
 
 ---

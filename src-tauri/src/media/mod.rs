@@ -6,6 +6,8 @@
 // impls live in the windows/macos/linux sub-modules.
 
 pub mod linux;
+#[cfg(any(windows, test))]
+mod request_queue;
 // `macos.rs` is the provider behind the non-Windows, non-Linux branch of
 // `commands::media::get_media_session_status` (macOS today; that branch also
 // covers any other target in that position, where the same bounded
@@ -25,27 +27,23 @@ pub mod macos;
 pub mod windows;
 
 use crate::types::*;
-// Everything below the trait serves the Windows media event thread (see
-// `start_mta_media_thread`), so the imports and cadence constants are gated
-// to Windows alongside their only consumer. Non-Windows builds compile the
-// trait and the per-platform providers only.
 #[cfg(windows)]
 use std::sync::atomic::AtomicBool;
 #[cfg(windows)]
 use std::sync::Arc;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::time::Duration;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(super) const MEDIA_SESSION_EVENT: &str = "status-center://media-session-changed";
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(super) const MEDIA_REFRESH_INTERVAL: Duration = Duration::from_secs(20);
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(super) const MEDIA_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Platform media provider trait. Each OS back-end implements this to expose
 /// the current media session status. The Windows impl caches the WinRT
-/// `SessionManager` across calls; non-Windows impls return `unsupported`.
+/// `SessionManager` across calls. Linux caches its session-bus connection.
 pub trait PlatformMediaProvider {
     /// Opaque per-platform cache (WinRT `SessionManager` on Windows, () elsewhere).
     type Cache;
@@ -99,20 +97,17 @@ pub fn start_mta_media_thread(
             let mut last_available = false;
             let mut last_playback_status = String::new();
             let mut last_progress: u8 = 255;
+            let mut last_supported_actions = None;
             let mut last_title = String::new();
             let mut last_artist = String::new();
             let mut last_refresh_at: u64 = 0;
             let mut cache: Option<<windows::WindowsMediaProvider as PlatformMediaProvider>::Cache> =
                 None;
 
-            loop {
-                while let Ok(MediaRequest::Action(action, reply_tx)) = request_rx.try_recv() {
-                    let result = crate::commands::media::execute_media_action(&action);
-                    let _ = reply_tx.send(result);
-                }
-
-                let status =
-                    windows::WindowsMediaProvider::read_status(&mut cache, crate::unix_time_ms());
+            let mut read =
+                || windows::WindowsMediaProvider::read_status(&mut cache, crate::unix_time_ms());
+            while !shutdown.load(Ordering::Relaxed) {
+                let status = read();
 
                 let now_ms = crate::unix_time_ms();
                 if status.available
@@ -128,6 +123,7 @@ pub fn start_mta_media_thread(
                 let changed = status.available != last_available
                     || status.playback_status != last_playback_status
                     || status.progress.abs_diff(last_progress) > 1
+                    || status.supported_actions != last_supported_actions
                     || status.title != last_title
                     || status.artist != last_artist;
 
@@ -135,20 +131,22 @@ pub fn start_mta_media_thread(
                     last_available = status.available;
                     last_playback_status = status.playback_status.to_string();
                     last_progress = status.progress;
+                    last_supported_actions = status.supported_actions;
                     last_title = status.title.clone();
                     last_artist = status.artist.clone();
                     let _ = app_handle.emit(MEDIA_SESSION_EVENT, &status);
                 }
 
-                while let Ok(MediaRequest::Read(reply_tx)) = request_rx.try_recv() {
-                    let _ = reply_tx.send(status.clone());
-                }
-
-                if shutdown.load(Ordering::Relaxed) {
+                if !request_queue::serve_until_poll(
+                    &request_rx,
+                    &shutdown,
+                    status,
+                    MEDIA_POLL_INTERVAL,
+                    &mut read,
+                    crate::commands::media::execute_media_action,
+                ) {
                     break;
                 }
-
-                std::thread::sleep(MEDIA_POLL_INTERVAL);
             }
         })
         .expect("failed to spawn WinRT media thread");

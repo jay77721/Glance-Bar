@@ -1,9 +1,6 @@
 # Known Limitations — Windows MVP Release Candidate
 
-> Status: Draft for Gate D preparation — not release evidence. Compiled from the
-> execution plan and current documentation at `main` commit `2ffff11`. Items
-> marked **pending evidence** have no hardware, packaging, or tester proof yet;
-> they must not be reported as verified behavior.
+> Candidate [`candidate/v1.0.0-rc1`](https://github.com/Team-Novara/Glance-Bar/tree/candidate/v1.0.0-rc1) was frozen on 2026-12-01 at `f4a97300772e336dc0f92eacdfcbd1ca90839713`. The [freeze record](CANDIDATE_FREEZE.md#freeze-record) identifies the build and automated results. Physical Windows validation and tester sessions remain open.
 
 Related: [TESTER_GUIDE.md](TESTER_GUIDE.md), [TESTER_CHECKLIST.md](TESTER_CHECKLIST.md),
 [RELEASE_DECISION_TEMPLATE.md](RELEASE_DECISION_TEMPLATE.md).
@@ -25,9 +22,9 @@ Sources: [30-day execution plan](../plans/2026-09-05_WINDOWS_MVP_30_DAY_EXECUTIO
 
 | # | Limitation | Status |
 |---|---|---|
-| 1.1 | No packaged installer has been produced or verified. Clean-checkout packaging evidence, installer launch, and uninstall-without-leftover-process checks are still open (plan Days 19-20). | **Pending evidence** |
-| 1.2 | All current verification ran through development workspaces and CI runners. The CI matrix (Node 20/22, Vite build, TypeScript, ESLint, Rust on Ubuntu/macOS/Windows) is green, but no run proves the packaged app's behavior. | **Pending evidence** |
-| 1.3 | No versioned candidate build exists yet (plan Days 22-23). Until one is frozen, every tester session must record its source commit. | **Pending evidence** |
+| 1.1 | The Windows build produced `Glance Bar_1.0.0_x64-setup.exe`. A separate hosted Windows runner verified the checksum, installed and launched the app, and uninstalled it while it was running. A physical Windows walkthrough is still due. [Installer, checksum and smoke results](CANDIDATE_FREEZE.md#freeze-record) | **Hosted packaging and smoke passed. Physical install and shell pending.** |
+| 1.2 | All twelve clean-checkout release gates passed for `f4a97300772e336dc0f92eacdfcbd1ca90839713`. [Gate results](RELEASE_DECISION_TEMPLATE.md#2-quality-gates-clean-checkout-candidate-commit) | **Automated evidence recorded.** |
+| 1.3 | The annotated [`candidate/v1.0.0-rc1`](https://github.com/Team-Novara/Glance-Bar/tree/candidate/v1.0.0-rc1) tag identifies this candidate. Each tester records the tag and installer checksum for both sessions. | **Freeze recorded.** |
 
 ## 2. Windows hardware verification gaps
 
@@ -56,12 +53,14 @@ Windows machine** (see [WINDOWS_SHELL_VERIFICATION.md](../qa/WINDOWS_SHELL_VERIF
   reports a neutral "Download ended — outcome could not be confirmed" state. It
   never labels that case as success or failure.
 
-### 3.2 Downloads — browser matrix unrecorded
+### 3.2 Downloads on the frozen candidate
 
-The required real-Windows matrix (Chrome `.crdownload`, Edge, Firefox `.part`,
-two concurrent downloads, app start mid-download, unavailable Downloads
-directory — plan Week 1 Day 6) has **not been recorded**. Browser- and
-version-specific detection gaps, if any, are unknown. **Pending evidence.**
+Hosted Windows Server 2022 runs verified two concurrent real downloads in Chrome,
+Edge and Firefox. When Firefox was already downloading at startup, the installed
+candidate showed both transfers on its first populated card. Removing the
+temporary files produced a neutral ending followed by Resident. An inaccessible
+Downloads directory on the frozen RC1 and a normal workday on a physical desktop
+remain open. [Installed browser and startup results](CANDIDATE_FREEZE.md#freeze-record)
 
 ### 3.3 Focus — conditional Stop action
 
@@ -72,12 +71,9 @@ version-specific detection gaps, if any, are unknown. **Pending evidence.**
   limitations, are documented intentions without hardware evidence.
   **Pending evidence.**
 
-### 3.4 Media — Windows validation open
+### 3.4 Media — Windows player controls
 
-- The GSMTC-based path exists with an explicit unavailable state and disabled
-  controls, but the required two-player Windows walkthrough (session
-  replacement, timeline edge cases, per-control verification — plan Days 8-9)
-  has not been run. **Pending evidence.**
+Frozen RC1 showed the correct playing track and artist as Chrome and Edge sessions changed. The installed Pause and Play controls changed Chrome's actual playback. RC1 also showed enabled Previous and Next buttons when the selected player reported both actions unavailable. Physical playback, player-specific timeline behavior and supported track skips remain open. [Hosted RC1 media evidence](CANDIDATE_FREEZE.md#hosted-windows-media-session-check)
 
 ### 3.5 Developer states (npm / git / docker) — not implemented
 
@@ -126,12 +122,12 @@ to be triaged during Gate D:
 - Tray menu labels were hardcoded Simplified Chinese
   (`显示 / 召回状态中心` = show/recall, `打开设置` = open settings, `退出` =
   quit) and the tray tooltip read `Cober Windows Bar`, a legacy product name.
-  **Fixed on this branch** (`src-tauri/src/tray.rs`): the labels now read
-  `Show / Recall Status Center`, `Open Settings`, and `Quit`, and the tooltip
-  reads `Glance Bar`. **Tray labels now follow the in-app language setting**
-  (same branch): the choice is persisted in the desktop preferences
-  (`language: "en" | "zh-CN"`), both label sets live in a bounded table in
-  Rust (`src-tauri/src/tray.rs`, English fallback for missing/unknown
+  **Fixed** (merged to `main` as #44; `src-tauri/src/tray.rs`): the labels now
+  read `Show / Recall Status Center`, `Open Settings`, and `Quit`, and the
+  tooltip reads `Glance Bar`. **Tray labels now follow the in-app language
+  setting** (merged to `main` as #52): the choice is persisted in the desktop
+  preferences (`language: "en" | "zh-CN"`), both label sets live in a bounded
+  table in Rust (`src-tauri/src/tray.rs`, English fallback for missing/unknown
   values), and switching language in Settings rebuilds the tray menu through
   the existing `set_status_center_preferences` path — no new IPC channel.
   Startup builds the tray menu from the stored preference, and the frontend
@@ -139,11 +135,11 @@ to be triaged during Gate D:
   `i18nextLng` localStorage cache key) as the fallback when no preference
   exists. The in-window right-click context menu (`create_status_center_menu`
   in `src-tauri/src/lib.rs`) had the same fixed Simplified Chinese labels.
-  **Fixed on this branch** as well: its labels now come from a sibling
-  bounded table in `src-tauri/src/tray.rs` (`status_center_menu_labels`, both
-  en and zh-CN sets, English fallback for missing/unknown values), built from
-  the same stored `language` preference, and a language switch rebuilds the
-  cached context menu in place through the existing
+  **Fixed** as well (merged to `main` as #53): its labels now come from a
+  sibling bounded table in `src-tauri/src/tray.rs` (`status_center_menu_labels`,
+  both en and zh-CN sets, English fallback for missing/unknown values), built
+  from the same stored `language` preference, and a language switch rebuilds
+  the cached context menu in place through the existing
   `set_status_center_preferences` path — no new IPC channel. Like the tray
   fix this is a code-level change with automated unit-test coverage, not
   release evidence — it has not been demonstrated on a packaged build or

@@ -1,0 +1,38 @@
+name: Frozen Windows Focus and clipboard validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["validation/windows-focus/**", "validation/windows-clipboard/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  focus:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the frozen installer and identity manifest
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46658775729
+          artifact-ids: 15492654951
+          merge-multiple: true
+          path: output/downloaded-candidate
+      - name: Verify clipboard notices and Focus controls in the installed RC1
+        shell: pwsh
+        run: |
+          ./scripts/windows-installer-smoke.ps1 -CandidateCommit 'f4a97300772e336dc0f92eacdfcbd1ca90839713' -InstallerName 'Glance Bar_1.0.0_x64-setup.exe' -InstallerSha256 '5045EBF4D3A41ABAD52A1E01AD301D7F68B20F19EABC2608D1048AE0ECB5A287' -FocusValidation -ClipboardValidation
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc1-windows-focus-clipboard-${{ github.run_attempt }}
+          path: |
+            output/windows-installer-smoke.txt
+            output/windows-focus-desktop.json
+            output/windows-clipboard-desktop.json
+          if-no-files-found: warn

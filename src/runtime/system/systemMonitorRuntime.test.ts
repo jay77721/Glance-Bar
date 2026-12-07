@@ -108,31 +108,29 @@ describe("systemMonitorRuntime.test", () => {
       const received: ClipboardChangedPayload[] = [];
       await onClipboardChanged((content) => received.push(content));
 
-      const payload: ClipboardChangedPayload = {
-        text: "https://github.com/example",
-        sourceApp: "TestApp",
-        copiedAt: 1_780_743_600_000,
-      };
+      const payload: ClipboardChangedPayload = { copiedAt: Date.now() };
       fire(payload);
 
       assert.equal(received.length, 1);
       assert.deepEqual(received[0], payload);
     });
 
-    it("forwards the payload fields without mutation", async () => {
+    it("projects legacy payloads to the timestamp and ignores malformed notices", async () => {
       const { fire } = captureListen();
       const received: ClipboardChangedPayload[] = [];
-      await onClipboardChanged((content) => received.push(content));
+      await onClipboardChanged((notice) => received.push(notice));
 
-      fire({ text: "secret-token", sourceApp: "Browser", copiedAt: 12345 });
-
-      const first = received[0];
-      if (!first) {
-        throw new Error("expected payload to be forwarded");
+      fire({ text: "private clipboard text", sourceApp: "Browser", copiedAt: 12345 });
+      for (const invalid of [
+        null,
+        {},
+        { copiedAt: -1 },
+        { copiedAt: "12345" },
+        { copiedAt: NaN },
+      ]) {
+        fire(invalid);
       }
-      assert.equal(first.text, "secret-token");
-      assert.equal(first.sourceApp, "Browser");
-      assert.equal(first.copiedAt, 12345);
+      assert.deepEqual(received, [{ copiedAt: 12345 }]);
     });
 
     it("returns the unlisten function for cleanup", async () => {
@@ -408,6 +406,22 @@ describe("systemMonitorRuntime.test", () => {
       assert.equal(result?.code, "no-timeline");
       assert.equal(result?.positionMs, undefined);
       assert.equal(result?.durationMs, undefined);
+    });
+
+    it("rejects malformed transport support and contradictory unsupported sessions", () => {
+      const wire = {
+        available: true,
+        playbackStatus: "playing",
+        progress: 20,
+        code: "available",
+        checkedAt: 1,
+      };
+      for (const invalid of [
+        { ...wire, controllable: "false" },
+        { ...wire, code: "unsupported" },
+      ]) {
+        assert.equal(parseMediaSessionChangedPayload(invalid), undefined);
+      }
     });
 
     it("rejects negative timeline values and implausibly future timestamps", () => {
@@ -861,9 +875,13 @@ describe("systemMonitorRuntime.test", () => {
       assert.equal(getDownloadMonitorSupport(), "available");
     });
 
-    it("returns unsupported on non-Windows even in a Tauri runtime", () => {
+    it("probes native Linux and macOS builds without assuming directory access", () => {
       setTauriInvoke();
-      setNavigatorPlatform("Linux");
+      setNavigatorPlatform("Linux x86_64");
+      assert.equal(getDownloadMonitorSupport(), "preflight");
+      setNavigatorPlatform("MacIntel");
+      assert.equal(getDownloadMonitorSupport(), "preflight");
+      setNavigatorPlatform("iPhone");
       assert.equal(getDownloadMonitorSupport(), "unsupported");
     });
 
@@ -1023,18 +1041,10 @@ describe("systemMonitorRuntime.test", () => {
       assert.equal(getFocusAssistMonitorSupport(), "unsupported");
     });
 
-    it("returns available on Windows in a Tauri runtime", () => {
-      vi.stubGlobal("navigator", { platform: "Win32" });
+    it.each(["Win32", "Linux", "MacIntel"])("awaits native focus facts on %s", (platform) => {
+      vi.stubGlobal("navigator", { platform });
       vi.stubGlobal("__TAURI__", { core: { invoke: async () => undefined } });
-
-      assert.equal(getFocusAssistMonitorSupport(), "available");
-    });
-
-    it("returns unsupported on non-Windows even in a Tauri runtime", () => {
-      vi.stubGlobal("navigator", { platform: "Linux" });
-      vi.stubGlobal("__TAURI__", { core: { invoke: async () => undefined } });
-
-      assert.equal(getFocusAssistMonitorSupport(), "unsupported");
+      assert.equal(getFocusAssistMonitorSupport(), "preflight");
     });
   });
 

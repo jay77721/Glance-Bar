@@ -1,0 +1,36 @@
+name: Linux MPRIS validation
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/linux-media.yml"
+      - "scripts/test-linux-mpris.sh"
+      - "scripts/install-ubuntu-media-tools.sh"
+      - "src-tauri/Cargo.*"
+      - "src-tauri/src/media/**"
+      - "src-tauri/src/monitoring/mod.rs"
+      - "src-tauri/src/commands/media.rs"
+      - "src-tauri/src/types.rs"
+
+permissions:
+  contents: read
+
+jobs:
+  two-players:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install native build and playback dependencies
+        run: |
+          sudo apt-get update
+          bash scripts/install-ubuntu-media-tools.sh libwebkit2gtk-4.1-dev libglib2.0-dev dbus-daemon
+      - name: Check the default gate and exercise two real VLC players
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib media::linux::monitor::tests::ordinary_build_starts_no_worker_and_returns_unsupported -- --exact
+          scripts/test-linux-mpris.sh

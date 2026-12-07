@@ -32,6 +32,8 @@ pub async fn get_media_session_status(
         .recv_timeout(std::time::Duration::from_secs(5))
         .unwrap_or_else(|_| MediaSessionStatus {
             available: false,
+            controllable: false,
+            supported_actions: None,
             playback_status: "unavailable",
             progress: 0,
             position_ms: None,
@@ -43,23 +45,18 @@ pub async fn get_media_session_status(
         }))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub async fn get_media_session_status(
+    monitor: tauri::State<'_, crate::media::linux::MediaMonitor>,
+) -> Result<MediaSessionStatus, String> {
+    Ok(monitor.current_status().await)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 #[tauri::command]
 pub async fn get_media_session_status() -> Result<MediaSessionStatus, String> {
-    // Linux routes through the MPRIS provider so the STAGE6 validation gate
-    // in `media::linux` is the single switch that decides capability
-    // reporting; while the gate is off this returns the same bounded
-    // `unsupported` payload as before. Other non-Windows platforms (macOS)
-    // route through the macOS provider in `media::macos`, which currently
-    // reports the same bounded `unsupported` payload.
-    #[cfg(target_os = "linux")]
-    {
-        Ok(crate::media::linux::read_current_status())
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        Ok(crate::media::macos::read_current_status())
-    }
+    Ok(crate::media::macos::read_current_status())
 }
 
 #[cfg(windows)]
@@ -96,6 +93,31 @@ pub async fn media_control(action: String) -> Result<crate::types::MediaControlR
 // ---------------------------------------------------------------------------
 // Media-control action execution — invoked by the MTA media thread.
 // ---------------------------------------------------------------------------
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq)]
+enum TransportOperation {
+    Play,
+    Pause,
+    Previous,
+    Next,
+}
+
+#[cfg(any(windows, test))]
+fn permitted_operation(
+    action: &str,
+    playing: bool,
+    controls: crate::types::MediaSupportedActions,
+) -> Result<Option<TransportOperation>, String> {
+    let (allowed, operation) = match action {
+        "play-pause" if playing => (controls.pause, TransportOperation::Pause),
+        "play-pause" => (controls.play, TransportOperation::Play),
+        "previous" => (controls.previous, TransportOperation::Previous),
+        "next" => (controls.next, TransportOperation::Next),
+        _ => return Err(format!("unknown media action: {action}")),
+    };
+    Ok(allowed.then_some(operation))
+}
+
 #[cfg(windows)]
 pub fn execute_media_action(action: &str) -> Result<crate::types::MediaControlResult, String> {
     let timeout = std::time::Duration::from_secs(5);
@@ -110,45 +132,100 @@ pub fn execute_media_action(action: &str) -> Result<crate::types::MediaControlRe
         .GetCurrentSession()
         .map_err(|e| format!("no active media session: {e}"))?;
 
-    let success = match action {
-        "play-pause" => {
-            let playback_info = session
-                .GetPlaybackInfo()
-                .map_err(|e| format!("playback info failed: {e}"))?;
-            let is_playing = playback_info.PlaybackStatus()
-                .map(|s| s == windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-                .unwrap_or(false);
-
-            if is_playing {
-                let op = session
-                    .TryPauseAsync()
-                    .map_err(|e| format!("pause dispatch failed: {e}"))?;
-                crate::media::windows::mta_wait_async(op, timeout)
-                    .map_err(|e| format!("pause failed: {e}"))?
-            } else {
-                let op = session
-                    .TryPlayAsync()
-                    .map_err(|e| format!("play dispatch failed: {e}"))?;
-                crate::media::windows::mta_wait_async(op, timeout)
-                    .map_err(|e| format!("play failed: {e}"))?
-            }
-        }
-        "next" => {
-            let op = session
-                .TrySkipNextAsync()
-                .map_err(|e| format!("skip next dispatch failed: {e}"))?;
-            crate::media::windows::mta_wait_async(op, timeout)
-                .map_err(|e| format!("skip next failed: {e}"))?
-        }
-        "previous" => {
-            let op = session
-                .TrySkipPreviousAsync()
-                .map_err(|e| format!("skip previous dispatch failed: {e}"))?;
-            crate::media::windows::mta_wait_async(op, timeout)
-                .map_err(|e| format!("skip previous failed: {e}"))?
-        }
-        _ => return Err(format!("unknown media action: {action}")),
+    use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus;
+    let info = session
+        .GetPlaybackInfo()
+        .map_err(|e| format!("playback info failed: {e}"))?;
+    let controls = crate::media::windows::supported_actions(&info);
+    let playing = info
+        .PlaybackStatus()
+        .map_err(|e| format!("playback status failed: {e}"))?
+        == PlaybackStatus::Playing;
+    let Some(operation) = permitted_operation(action, playing, controls)? else {
+        return Ok(crate::types::MediaControlResult { success: false });
     };
-
+    let op = match operation {
+        TransportOperation::Play => session.TryPlayAsync(),
+        TransportOperation::Pause => session.TryPauseAsync(),
+        TransportOperation::Previous => session.TrySkipPreviousAsync(),
+        TransportOperation::Next => session.TrySkipNextAsync(),
+    }
+    .map_err(|e| format!("{action} dispatch failed: {e}"))?;
+    let success = crate::media::windows::mta_wait_async(op, timeout)
+        .map_err(|e| format!("{action} failed: {e}"))?;
     Ok(crate::types::MediaControlResult { success })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{permitted_operation, TransportOperation};
+    use crate::types::MediaSupportedActions;
+
+    #[test]
+    fn dispatches_only_operations_enabled_in_the_current_playback_state() {
+        let playing = MediaSupportedActions {
+            pause: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            permitted_operation("play-pause", true, playing),
+            Ok(Some(TransportOperation::Pause))
+        );
+        for action in ["next", "previous"] {
+            assert_eq!(permitted_operation(action, true, playing), Ok(None));
+        }
+        assert_eq!(permitted_operation("play-pause", false, playing), Ok(None));
+
+        let paused = MediaSupportedActions {
+            play: true,
+            previous: true,
+            next: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            permitted_operation("play-pause", false, paused),
+            Ok(Some(TransportOperation::Play))
+        );
+        assert_eq!(permitted_operation("play-pause", true, paused), Ok(None));
+        assert_eq!(
+            permitted_operation("previous", false, paused),
+            Ok(Some(TransportOperation::Previous))
+        );
+        assert_eq!(
+            permitted_operation("next", false, paused),
+            Ok(Some(TransportOperation::Next))
+        );
+        assert!(permitted_operation("stop", false, paused).is_err());
+    }
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires the controlled Chrome media fixture on a disposable Windows desktop"]
+    fn refuses_unsupported_skips_in_the_live_chrome_fixture() {
+        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+        use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+        // This test owns its MTA apartment; the production command uses its media worker thread.
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.unwrap();
+        let timeout = std::time::Duration::from_secs(5);
+        let manager = crate::media::windows::mta_wait_async(
+            GlobalSystemMediaTransportControlsSessionManager::RequestAsync().unwrap(),
+            timeout,
+        )
+        .unwrap();
+        let session = manager.GetCurrentSession().unwrap();
+        let metadata = crate::media::windows::mta_wait_async(
+            session.TryGetMediaPropertiesAsync().unwrap(),
+            timeout,
+        )
+        .unwrap();
+        assert_eq!(metadata.Title().unwrap().to_string(), "Glance test track A");
+        assert_eq!(metadata.Artist().unwrap().to_string(), "Test artist A");
+        let caps = crate::media::windows::supported_actions(&session.GetPlaybackInfo().unwrap());
+        assert!(caps.pause);
+        assert!(!caps.previous && !caps.next);
+        for action in ["previous", "next"] {
+            assert!(!super::execute_media_action(action).unwrap().success);
+        }
+        drop((metadata, session, manager));
+        unsafe { RoUninitialize() };
+    }
 }

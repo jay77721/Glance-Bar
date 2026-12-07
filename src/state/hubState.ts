@@ -1,5 +1,4 @@
 import type {
-  ClipboardPayload,
   FocusAssistPayload,
   HubEvent,
   HubMode,
@@ -143,8 +142,8 @@ export function createHubStoreState(events: HubEvent[], now = Date.now()): HubSt
         ? { ...musicEvent.payload, progress: clampProgress(musicEvent.payload.progress) }
         : undefined,
     clipboard:
-      clipboardEvent && clipboardEvent.payload && "text" in clipboardEvent.payload
-        ? { ...(clipboardEvent.payload as ClipboardPayload) }
+      clipboardEvent?.payload && "copiedAt" in clipboardEvent.payload
+        ? { copiedAt: clipboardEvent.payload.copiedAt }
         : undefined,
     focus:
       focusEvent && focusEvent.payload && "active" in focusEvent.payload
@@ -163,12 +162,32 @@ export type HubEventBus = {
   replaceHubEvents(events: HubEvent[]): void;
   clearHubEvents(): void;
   clearExpiredEvents(now?: number): void;
-  subscribe(subscriber: (state: HubStoreState) => void): () => void;
+  subscribe(
+    subscriber: (state: HubStoreState) => void,
+    options?: { expireInRealTime?: boolean },
+  ): () => void;
 };
 
 export function createHubEventBus(initialEvents: HubEvent[] = []): HubEventBus {
   let events = initialEvents.map(snapshotHubEvent);
   const subscribers = new Set<(state: HubStoreState) => void>();
+
+  let liveSubscribers = 0;
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function scheduleExpiry(now: number) {
+    // Compact storage on every live mutation, including a late payload that
+    // has already expired before any subscriber sees it.
+    events = getActiveHubEvents(events, now);
+    clearTimeout(expiryTimer);
+    const nextExpiry = events.reduce(
+      (earliest, event) => Math.min(earliest, event.expiresAt ?? Infinity),
+      Infinity,
+    );
+    if (Number.isFinite(nextExpiry)) {
+      expiryTimer = setTimeout(notify, Math.min(nextExpiry - now, 2_147_483_647));
+    }
+  }
 
   function snapshot(now = Date.now()) {
     return createHubStoreState(events, now);
@@ -183,7 +202,9 @@ export function createHubEventBus(initialEvents: HubEvent[] = []): HubEventBus {
   }
 
   function notify() {
-    const state = snapshot();
+    const now = Date.now();
+    if (liveSubscribers > 0) scheduleExpiry(now);
+    const state = snapshot(now);
     subscribers.forEach((subscriber) => deliver(subscriber, state));
   }
 
@@ -205,10 +226,22 @@ export function createHubEventBus(initialEvents: HubEvent[] = []): HubEventBus {
       events = getActiveHubEvents(events, now);
       notify();
     },
-    subscribe(subscriber: (state: HubStoreState) => void) {
-      subscribers.add(subscriber);
-      deliver(subscriber, snapshot());
-      return () => subscribers.delete(subscriber);
+    subscribe(subscriber, { expireInRealTime = false } = {}) {
+      // Each registration owns its cleanup, even when callbacks are reused.
+      const listener = (state: HubStoreState) => subscriber(state);
+      subscribers.add(listener);
+      const now = Date.now();
+      if (expireInRealTime) {
+        liveSubscribers++;
+        scheduleExpiry(now);
+      }
+      deliver(listener, snapshot(now));
+      return () => {
+        if (subscribers.delete(listener) && expireInRealTime) {
+          liveSubscribers--;
+          if (liveSubscribers === 0) clearTimeout(expiryTimer);
+        }
+      };
     },
   };
 }

@@ -67,8 +67,8 @@ export function MediaStatusTemplate({ state }: MediaStatusTemplateProps) {
 
   return (
     <>
-      <div className={mediaIconClassName} aria-hidden="true">
-        <Disc3 size={20} strokeWidth={2.2} />
+      <div className={mediaIconClassName}>
+        <Disc3 size={20} strokeWidth={2.2} aria-hidden="true" />
         <GuestSourceHealthIndicator sourceHealth={state.sourceHealth} />
       </div>
       <DesktopStatusTemplateFrame
@@ -81,53 +81,62 @@ export function MediaStatusTemplate({ state }: MediaStatusTemplateProps) {
               {t("media.unavailable.badge")}
             </span>
           ) : (
-            <span className="product-status-media-meta">
+            <p className="product-status-media-meta">
               {isPlaying ? <MediaVisualizer /> : null}
               <span className="product-status-media-artist">{state.artist}</span>
-            </span>
+            </p>
           )
         }
       >
         {/* Control row: prev / play-pause / next, with a time label pinned to
             the right edge. Sits above the full-width progress bar. */}
         <div className="product-status-media-control-row">
-          <div className="product-status-guest-controls">
-            <button
-              type="button"
-              className="product-status-guest-btn"
-              aria-label={t("media.previous")}
-              title={t("media.previous")}
-              disabled={isUnavailable}
-              onClick={() => void handleMediaAction("previous")}
-            >
-              <SkipBack size={14} strokeWidth={2.4} />
-            </button>
-            <button
-              type="button"
-              className="product-status-guest-btn product-status-guest-btn-primary"
-              aria-label={isPlaying ? t("media.pause") : t("media.play")}
-              aria-pressed={isPlaying}
-              title={isPlaying ? t("media.pause") : t("media.play")}
-              disabled={isUnavailable}
-              onClick={() => void handleMediaAction("play-pause")}
-            >
-              {isPlaying ? (
-                <Pause size={14} strokeWidth={2.4} />
-              ) : (
-                <Play size={14} strokeWidth={2.4} fill="currentColor" />
+          {state.controllable !== false && (
+            <div className="product-status-guest-controls">
+              {state.supportedActions?.previous !== false && (
+                <button
+                  type="button"
+                  className="product-status-guest-btn"
+                  aria-label={t("media.previous")}
+                  title={t("media.previous")}
+                  disabled={isUnavailable}
+                  onClick={() => void handleMediaAction("previous")}
+                >
+                  <SkipBack size={14} strokeWidth={2.4} />
+                </button>
               )}
-            </button>
-            <button
-              type="button"
-              className="product-status-guest-btn"
-              aria-label={t("media.next")}
-              title={t("media.next")}
-              disabled={isUnavailable}
-              onClick={() => void handleMediaAction("next")}
-            >
-              <SkipForward size={14} strokeWidth={2.4} />
-            </button>
-          </div>
+              {(isPlaying ? state.supportedActions?.pause : state.supportedActions?.play) !==
+                false && (
+                <button
+                  type="button"
+                  className="product-status-guest-btn product-status-guest-btn-primary"
+                  aria-label={isPlaying ? t("media.pause") : t("media.play")}
+                  aria-pressed={isPlaying}
+                  title={isPlaying ? t("media.pause") : t("media.play")}
+                  disabled={isUnavailable}
+                  onClick={() => void handleMediaAction("play-pause")}
+                >
+                  {isPlaying ? (
+                    <Pause size={14} strokeWidth={2.4} />
+                  ) : (
+                    <Play size={14} strokeWidth={2.4} fill="currentColor" />
+                  )}
+                </button>
+              )}
+              {state.supportedActions?.next !== false && (
+                <button
+                  type="button"
+                  className="product-status-guest-btn"
+                  aria-label={t("media.next")}
+                  title={t("media.next")}
+                  disabled={isUnavailable}
+                  onClick={() => void handleMediaAction("next")}
+                >
+                  <SkipForward size={14} strokeWidth={2.4} />
+                </button>
+              )}
+            </div>
+          )}
           <span
             className="product-status-media-time"
             aria-label={t("media.positionLabel")}

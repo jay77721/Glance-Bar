@@ -16,6 +16,7 @@ export function GuestSourceHealthIndicator({ sourceHealth }: GuestSourceHealthIn
   return (
     <span
       className={`product-status-source-health ${guestSourceQualityClassName(sourceHealth?.quality)}`}
+      role="img"
       aria-label={label}
       title={label}
     >

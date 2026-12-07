@@ -25,7 +25,7 @@ describe("desktopStatusState.test", () => {
     const state = resolveDesktopStatusState({
       metrics,
       preferredKind: "media",
-      preferredUntil: now,
+      preferredUntil: now + 20_000,
       now,
     });
 

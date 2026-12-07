@@ -30,8 +30,8 @@ export function FocusStatusTemplate({ state }: FocusStatusTemplateProps) {
 
   return (
     <>
-      <div className="product-status-icon product-status-icon-focus" aria-hidden="true">
-        <MoonStar size={20} strokeWidth={2.2} />
+      <div className="product-status-icon product-status-icon-focus">
+        <MoonStar size={20} strokeWidth={2.2} aria-hidden="true" />
         <GuestSourceHealthIndicator sourceHealth={state.sourceHealth} />
       </div>
       <DesktopStatusTemplateFrame

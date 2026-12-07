@@ -2,17 +2,7 @@
 
 const DISMISS_NOTIFICATION_COMMAND = "dismiss_notification";
 
-/**
- * Dismiss the active notification through the Tauri backend.
- *
- * The Rust side exposes a dedicated `dismiss_notification` IPC. The current
- * notification payload is a synthetic summary derived from Focus Assist
- * state (see `read_notification_summary` in lib.rs), so the backend returns
- * success without mutating any OS-level state. A future native notification
- * provider can replace this with real Windows Toast dismissal. When the
- * backend is unreachable, the runtime returns { success: false } so the UI
- * can surface feedback.
- */
+/** System notification dismissal reports failure until native control is available. */
 export async function dismissNotification(
   invoke: TauriInvoke | undefined = getTauriInvoke(),
 ): Promise<{ success: boolean } | undefined> {

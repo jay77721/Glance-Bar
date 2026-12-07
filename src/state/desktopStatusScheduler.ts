@@ -1,8 +1,8 @@
 /**
  * Pure resolver snapshot path for desktop status scheduling.
  *
- * This module is the **resolver snapshot path**: a pure function called once
- * per React render from `src/state/desktopStatusState.ts` (the resolver). It
+ * This module is the **resolver snapshot path**: a pure function called
+ * from `src/state/desktopStatusState.ts` (the snapshot resolver). It
  * takes a snapshot of inputs (`activeKinds`, `availableKinds`, `preferredKind`,
  * `previousKind`, `previousChangedAt`, `now`) and returns a deterministic
  * `ScheduleDecision` with no side effects and no subscriptions.
@@ -46,6 +46,11 @@ function isWithinWindow(timestamp: number | undefined, now: number, durationMs: 
   return timestamp <= now && now - timestamp <= durationMs;
 }
 
+/** Absolute wall-clock deadline set by manual card selection. */
+export function isPreferenceActive(until: number | undefined, now: number): boolean {
+  return until !== undefined && Number.isFinite(until) && now < until;
+}
+
 function filterKnownKinds(kinds: DesktopStatusKind[] | undefined): DesktopStatusKind[] {
   if (!kinds?.length) {
     return [];
@@ -67,10 +72,7 @@ export function scheduleDesktopStatus(
   const previousKind = input.previousKind;
   const activeKinds = filterKnownKinds(dedupeKindsOrEmpty(input.activeKinds));
   const activeAvailableKinds = activeKinds.filter((kind) => availableKinds.includes(kind));
-  const preferredStillPinned =
-    preferredKind &&
-    availableKinds.includes(preferredKind) &&
-    isWithinWindow(input.preferredUntil, now, DESKTOP_STATUS_PREFERRED_WINDOW_MS * 4);
+  const preferredStillPinned = isPreferenceActive(input.preferredUntil, now);
 
   const initialDecision =
     preferredKind && availableKinds.includes(preferredKind) && preferredStillPinned
@@ -190,6 +192,10 @@ export function scheduleDesktopStatus(
             changed: DESKTOP_STATUS_FALLBACK_KIND !== previousKind,
           };
         })();
+
+  if (initialDecision.reason === "preferred") {
+    return initialDecision;
+  }
 
   const alternateKind = shouldAlternateMediaWithResident({
     kind: initialDecision.kind,

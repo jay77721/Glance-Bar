@@ -156,6 +156,19 @@ describe("isHubEventSource", () => {
   });
 });
 
+it("projects legacy clipboard payloads when parsing and snapshotting events", () => {
+  const payload = { copiedAt: 12, text: "private clipboard text", sourceApp: "private app" };
+  const event: HubEvent = {
+    id: "copy",
+    type: "clipboard",
+    source: "clipboard",
+    createdAt: 12,
+    payload,
+  };
+  expect(parseHubEvent(event)?.payload).toEqual({ copiedAt: 12 });
+  expect(snapshotHubEvent(event).payload).toEqual({ copiedAt: 12 });
+});
+
 describe("parseHubEvent", () => {
   const baseEvent = {
     id: "evt-1",

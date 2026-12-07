@@ -7,6 +7,7 @@ import {
   Music2,
   Play,
   Radio,
+  RefreshCw,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -27,6 +28,7 @@ type EventPlaygroundPanelProps = {
   onStartDemo: () => void;
   onProviderMusic: () => void;
   onProviderAi: () => void;
+  onProviderUpdate: () => void;
   onProviderDownload: () => void;
   onProviderNotification: () => void;
   onProviderStop: () => void;
@@ -103,6 +105,7 @@ export function EventPlaygroundPanel({
   onStartDemo,
   onProviderMusic,
   onProviderAi,
+  onProviderUpdate,
   onProviderDownload,
   onProviderNotification,
   onProviderStop,
@@ -217,6 +220,12 @@ export function EventPlaygroundPanel({
               </div>
             </div>
             <ProviderButton label="Music" icon={Music2} onClick={onProviderMusic} tone="rose" />
+            <ProviderButton
+              label="Update"
+              icon={RefreshCw}
+              onClick={onProviderUpdate}
+              tone="amber"
+            />
             <ProviderButton label="AI" icon={Bot} onClick={onProviderAi} tone="sky" />
             <ProviderButton
               label="Download"

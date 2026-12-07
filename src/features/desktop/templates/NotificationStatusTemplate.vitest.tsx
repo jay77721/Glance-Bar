@@ -42,7 +42,7 @@ describe("NotificationStatusTemplate", () => {
     const state = mockNotificationState();
     render(<NotificationStatusTemplate state={state} />);
 
-    expect(screen.getByText("Mock")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Mock" })).toBeInTheDocument();
   });
 
   it("calls dismissNotification when the dismiss button is clicked", async () => {
@@ -79,8 +79,7 @@ describe("NotificationStatusTemplate", () => {
     render(<NotificationStatusTemplate state={state} />);
 
     fireEvent.click(screen.getByLabelText("Dismiss notification"));
-    // No toast in this branch (only failure -> toast), so it should not appear
-    expect(screen.queryByText("Couldn't dismiss notification")).not.toBeInTheDocument();
+    expect(await screen.findByText("Couldn't dismiss notification")).toBeInTheDocument();
   });
 
   it("does not render a toast on initial render", () => {

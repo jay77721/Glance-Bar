@@ -13,7 +13,7 @@ import {
   resolveHubMode,
 } from "./hubState";
 
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 describe("hubState.test", () => {
   it("runs the file's top-level asserts", () => {});
   const now = Date.UTC(2026, 5, 6, 8, 20, 0);
@@ -203,6 +203,33 @@ describe("hubState.test", () => {
     }
 
     assert.equal(snapshotPayload.title, "Replacement download");
+  });
+
+  it("reschedules live expiry on replacement and releases its last timer on unsubscribe", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    try {
+      const bus = createHubEventBus();
+      const observe = vi.fn();
+      const unsubscribe = bus.subscribe(observe, { expireInRealTime: true });
+      bus.publishHubEvent(event({ id: "download", expiresAt: now + 300 }));
+      vi.advanceTimersByTime(100);
+      bus.publishHubEvent(event({ id: "download", expiresAt: now + 500 }));
+      vi.advanceTimersByTime(200);
+      assert.equal(bus.getState().events.length, 1);
+      vi.advanceTimersByTime(200);
+      assert.equal(bus.getState(now).events.length, 0);
+      assert.equal(observe.mock.calls.at(-1)?.[0].events.length, 0);
+
+      bus.publishHubEvent(event({ id: "late", expiresAt: now + 10 }));
+      assert.equal(bus.getState(now).events.length, 0);
+      bus.publishHubEvent(event({ id: "next", expiresAt: now + 900 }));
+      unsubscribe();
+      unsubscribe();
+      assert.equal(vi.getTimerCount(), 0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("event bus cleanup removes expired events and notifies subscribers", () => {

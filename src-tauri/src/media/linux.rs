@@ -5,13 +5,9 @@
 // single, deterministically selected player and maps them onto the bounded
 // MediaSessionStatus shape. Playback control stays Windows-only.
 //
-// Capability gate (STAGE6_CROSS_PLATFORM_DESIGN.md: a capability must keep
-// reporting unsupported until it has been validated on real target hardware):
-// the implementation below is complete, but `MPRIS_VALIDATED` is `false`, so
-// `read_status` returns the same bounded `unsupported` payload as the old
-// stub. Flip the const to `true` only after recording validation evidence on
-// a real Linux desktop; that flip is the single switch that enables the
-// capability end to end (the command layer routes through this provider).
+// The normal build leaves MPRIS disabled pending physical desktop validation.
+// The linux-mpris-validation Cargo feature enables exactly the same observer
+// for reproducible tests and opt-in validation packages.
 //
 // Privacy: only bounded MediaSessionStatus fields cross the Tauri boundary —
 // coarse playback state, 0-100 progress, millisecond timeline facts, and
@@ -26,6 +22,7 @@ use crate::types::MediaSessionStatus;
 /// `unsupported` (default until real-desktop validation); `true` = run the
 /// full observation path implemented in [`mpris`].
 const MPRIS_VALIDATED: bool = false;
+const OBSERVATION_ENABLED: bool = MPRIS_VALIDATED || cfg!(feature = "linux-mpris-validation");
 
 /// The bounded `unsupported` payload — field-for-field identical to the
 /// pre-implementation stub, so gate-off behavior is exactly what earlier
@@ -33,6 +30,8 @@ const MPRIS_VALIDATED: bool = false;
 fn unsupported_status(checked_at: u64) -> MediaSessionStatus {
     MediaSessionStatus {
         available: false,
+        controllable: false,
+        supported_actions: None,
         playback_status: "unsupported",
         progress: 0,
         position_ms: None,
@@ -52,17 +51,27 @@ impl PlatformMediaProvider for LinuxMediaProvider {
     /// platform (`media/mod.rs` declares it unconditionally) while zbus only
     /// exists on Linux, so other platforms cache nothing.
     #[cfg(target_os = "linux")]
-    type Cache = zbus::blocking::Connection;
+    type Cache = zbus::Connection;
     #[cfg(not(target_os = "linux"))]
     type Cache = ();
 
     fn read_status(cache: &mut Option<Self::Cache>, checked_at: u64) -> MediaSessionStatus {
-        if !MPRIS_VALIDATED {
+        if !OBSERVATION_ENABLED {
             return unsupported_status(checked_at);
         }
         #[cfg(target_os = "linux")]
         {
-            mpris::read_status_impl(cache, checked_at)
+            let result = tauri::async_runtime::block_on(async {
+                tokio::time::timeout(
+                    mpris::READ_TIMEOUT,
+                    mpris::read_status_impl(cache, checked_at),
+                )
+                .await
+            });
+            result.unwrap_or_else(|_| {
+                *cache = None;
+                mpris::partial_status(false, "unavailable", "provider-failed", checked_at)
+            })
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -72,21 +81,18 @@ impl PlatformMediaProvider for LinuxMediaProvider {
     }
 }
 
-/// Command-layer entry point: observe the current media session through the
-/// gated provider. Re-exported for `commands::media` so the gate above is
-/// the single switch that decides the capability on Linux.
 #[cfg(target_os = "linux")]
-pub use mpris::read_current_status;
+mod monitor;
+#[cfg(target_os = "linux")]
+pub(crate) use monitor::MediaMonitor;
 
 /// MPRIS observation internals. Everything that touches zbus lives here and
 /// compiles only on Linux (zbus is a Linux-target dependency); the trait impl
 /// above stays compilable on every platform.
 #[cfg(target_os = "linux")]
 mod mpris {
-    use super::PlatformMediaProvider;
     use crate::types::MediaSessionStatus;
     use std::collections::HashMap;
-    use std::sync::Mutex;
     use std::time::Duration;
     use zbus::zvariant::{Array, OwnedValue, Value};
 
@@ -98,10 +104,9 @@ mod mpris {
     const MPRIS_PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
     const MPRIS_PLAYER_INTERFACE: &str = "org.mpris.MediaPlayer2.Player";
 
-    /// Per-call D-Bus timeout, enforced connection-wide by
-    /// [`session_connection`]. Bounded so a hung player cannot stall the
-    /// poll loop: every method call below fails after ~1s instead of
-    /// blocking for the D-Bus default (25s).
+    /// The whole observation, including connecting to the bus, has one deadline.
+    pub(super) const READ_TIMEOUT: Duration = Duration::from_secs(2);
+    /// Each individual method has a shorter deadline for unresponsive players.
     pub(super) const DBUS_METHOD_TIMEOUT: Duration = Duration::from_secs(1);
 
     /// Cap for title/artist strings crossing the Tauri boundary. The Windows
@@ -113,31 +118,18 @@ mod mpris {
     // Session-bus connection handling
     // -----------------------------------------------------------------------
 
-    /// Process-wide cached session-bus connection for the command layer.
-    /// Serializing reads on one mutex is fine: every D-Bus exchange is
-    /// bounded by [`DBUS_METHOD_TIMEOUT`].
-    static CONNECTION: Mutex<Option<zbus::blocking::Connection>> = Mutex::new(None);
-
-    /// Connect to the session bus with a bounded per-call method timeout.
-    fn session_connection() -> zbus::Result<zbus::blocking::Connection> {
-        zbus::blocking::connection::Builder::session()?
+    async fn ensure_connection(
+        cache: &mut Option<zbus::Connection>,
+    ) -> zbus::Result<zbus::Connection> {
+        if let Some(conn) = cache.as_ref() {
+            return Ok(conn.clone());
+        }
+        let conn = zbus::connection::Builder::session()?
             .method_timeout(DBUS_METHOD_TIMEOUT)
             .build()
-    }
-
-    /// Return the cached session-bus connection, (re)building it on demand.
-    /// Mirrors the Windows provider: the connection survives across reads
-    /// and is rebuilt after a bus-level failure (see [`read_status_impl`],
-    /// which drops the cache when the bus stops answering).
-    fn ensure_connection(
-        cache: &mut Option<zbus::blocking::Connection>,
-    ) -> Option<zbus::blocking::Connection> {
-        if let Some(conn) = cache.as_ref() {
-            return Some(conn.clone());
-        }
-        let fresh = session_connection().ok()?;
-        *cache = Some(fresh.clone());
-        Some(fresh)
+            .await?;
+        *cache = Some(conn.clone());
+        Ok(conn)
     }
 
     // -----------------------------------------------------------------------
@@ -145,10 +137,11 @@ mod mpris {
     // -----------------------------------------------------------------------
 
     /// List the names currently owned on the session bus.
-    fn list_bus_names(conn: &zbus::blocking::Connection) -> zbus::Result<Vec<String>> {
-        let dbus = zbus::blocking::fdo::DBusProxy::new(conn)?;
+    async fn list_bus_names(conn: &zbus::Connection) -> zbus::Result<Vec<String>> {
+        let dbus = zbus::fdo::DBusProxy::new(conn).await?;
         Ok(dbus
-            .list_names()?
+            .list_names()
+            .await?
             .iter()
             .map(|name| name.as_str().to_string())
             .collect())
@@ -175,14 +168,14 @@ mod mpris {
     // Pure mapping helpers (no D-Bus; unit-tested below)
     // -----------------------------------------------------------------------
 
-    /// Map the raw MPRIS `PlaybackStatus` onto the two states the shared
-    /// status shape carries. Matches the Windows provider: anything that is
-    /// not `Playing` is reported as `paused`.
-    pub(super) fn playback_status_label(raw: &str) -> &'static str {
-        if raw == "Playing" {
-            "playing"
-        } else {
-            "paused"
+    /// A stopped player no longer represents an active session. Unknown values
+    /// cannot justify publishing a playable or paused card.
+    pub(super) fn playback_status_label(raw: &str) -> Result<&'static str, &'static str> {
+        match raw {
+            "Playing" => Ok("playing"),
+            "Paused" => Ok("paused"),
+            "Stopped" => Err("not-playing"),
+            _ => Err("no-status"),
         }
     }
 
@@ -233,9 +226,8 @@ mod mpris {
         }
     }
 
-    /// The bounded shape shared by every non-success path. `available`
-    /// mirrors the Windows provider: `true` once a player exists (even if
-    /// its properties fail to read), `false` for bus-level failures.
+    /// `available` requires a known playing/paused state. Missing metadata
+    /// can degrade a known session; losing its playback state clears it.
     pub(super) fn partial_status(
         available: bool,
         playback_status: &'static str,
@@ -244,6 +236,8 @@ mod mpris {
     ) -> MediaSessionStatus {
         MediaSessionStatus {
             available,
+            controllable: false,
+            supported_actions: None,
             playback_status,
             progress: 0,
             position_ms: None,
@@ -311,15 +305,15 @@ mod mpris {
     /// - `no-playback-info` — player's `Metadata` unreadable
     /// - `no-timeline`      — duration or position missing/malformed
     /// - `available`        — full observation succeeded
-    pub(super) fn read_status_impl(
-        cache: &mut Option<zbus::blocking::Connection>,
+    pub(super) async fn read_status_impl(
+        cache: &mut Option<zbus::Connection>,
         checked_at: u64,
     ) -> MediaSessionStatus {
-        let Some(conn) = ensure_connection(cache) else {
+        let Ok(conn) = ensure_connection(cache).await else {
             return partial_status(false, "unavailable", "provider-failed", checked_at);
         };
 
-        let Ok(names) = list_bus_names(&conn) else {
+        let Ok(names) = list_bus_names(&conn).await else {
             // The bus stopped answering through this connection; drop it so
             // the next read reconnects from scratch.
             *cache = None;
@@ -334,25 +328,31 @@ mod mpris {
         // Property caching must stay off: this is a poll observer, so every
         // read has to be a fresh `Properties.Get` call, not a signal-driven
         // cache that a quiet player would leave stale.
-        let player = zbus::blocking::proxy::Builder::<zbus::blocking::Proxy>::new(&conn)
+        let player = zbus::proxy::Builder::<zbus::Proxy>::new(&conn)
             .destination(player_name)
             .and_then(|builder| builder.path(MPRIS_PLAYER_PATH))
             .and_then(|builder| builder.interface(MPRIS_PLAYER_INTERFACE))
-            .map(|builder| builder.cache_properties(zbus::proxy::CacheProperties::No))
-            .and_then(zbus::blocking::proxy::Builder::build);
-        let Ok(player) = player else {
+            .map(|builder| builder.cache_properties(zbus::proxy::CacheProperties::No));
+        let Ok(builder) = player else {
             // The bus itself just answered, so keep the connection; only the
             // per-player proxy could not be built.
             return partial_status(false, "unavailable", "provider-failed", checked_at);
         };
 
-        let raw_status: String = match player.get_property("PlaybackStatus") {
-            Ok(status) => status,
-            Err(_) => return partial_status(true, "unavailable", "no-status", checked_at),
+        let Ok(player) = builder.build().await else {
+            return partial_status(false, "unavailable", "provider-failed", checked_at);
         };
-        let label = playback_status_label(&raw_status);
 
-        let metadata: HashMap<String, OwnedValue> = match player.get_property("Metadata") {
+        let raw_status: String = match player.get_property("PlaybackStatus").await {
+            Ok(status) => status,
+            Err(_) => return partial_status(false, "unavailable", "no-status", checked_at),
+        };
+        let label = match playback_status_label(&raw_status) {
+            Ok(label) => label,
+            Err(code) => return partial_status(false, "unavailable", code, checked_at),
+        };
+
+        let metadata: HashMap<String, OwnedValue> = match player.get_property("Metadata").await {
             Ok(metadata) => metadata,
             Err(_) => return partial_status(true, label, "no-playback-info", checked_at),
         };
@@ -363,12 +363,16 @@ mod mpris {
         // by DBUS_METHOD_TIMEOUT) simply loses the timeline.
         let position_ms = player
             .get_property::<i64>("Position")
+            .await
             .ok()
-            .and_then(micros_to_ms);
+            .and_then(|us| u64::try_from(us).ok())
+            .map(|us| us / 1_000);
         let duration_ms = raw.length_us.and_then(micros_to_ms);
 
         MediaSessionStatus {
             available: true,
+            controllable: false,
+            supported_actions: None,
             playback_status: label,
             progress: compute_progress(position_ms, duration_ms),
             position_ms,
@@ -378,21 +382,6 @@ mod mpris {
             code: timeline_code(position_ms, duration_ms),
             checked_at,
         }
-    }
-
-    /// Read entry point for the command layer: owns the process-wide cached
-    /// connection so repeated command invocations reuse one session-bus
-    /// connection (requirement: cache the blocking Connection; rebuild on
-    /// bus failure inside [`read_status_impl`]).
-    #[must_use]
-    pub fn read_current_status() -> MediaSessionStatus {
-        // Poisoning only happens after a panic while holding the lock; the
-        // D-Bus path is panic-free, and recovering the (possibly stale)
-        // connection beats failing every future read.
-        let mut cache = CONNECTION
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        super::LinuxMediaProvider::read_status(&mut cache, crate::unix_time_ms())
     }
 }
 
@@ -408,6 +397,7 @@ mod tests {
         artist_label, clamp_text, compute_progress, extract_metadata, micros_to_ms, partial_status,
         playback_status_label, select_player_name, timeline_code, TEXT_CAP_CHARS,
     };
+    #[cfg(not(feature = "linux-mpris-validation"))]
     use super::{LinuxMediaProvider, PlatformMediaProvider, MPRIS_VALIDATED};
     use std::collections::HashMap;
     use zbus::zvariant::{OwnedValue, Value};
@@ -454,12 +444,12 @@ mod tests {
     }
 
     #[test]
-    fn maps_playback_status_like_the_windows_provider() {
-        assert_eq!(playback_status_label("Playing"), "playing");
-        assert_eq!(playback_status_label("Paused"), "paused");
-        assert_eq!(playback_status_label("Stopped"), "paused");
-        assert_eq!(playback_status_label(""), "paused");
-        assert_eq!(playback_status_label("FastForwarding"), "paused");
+    fn maps_playing_paused_and_inactive_player_states() {
+        assert_eq!(playback_status_label("Playing"), Ok("playing"));
+        assert_eq!(playback_status_label("Paused"), Ok("paused"));
+        assert_eq!(playback_status_label("Stopped"), Err("not-playing"));
+        assert_eq!(playback_status_label(""), Err("no-status"));
+        assert_eq!(playback_status_label("FastForwarding"), Err("no-status"));
     }
 
     #[test]
@@ -618,8 +608,8 @@ mod tests {
         assert_eq!(bus_down.code, "provider-failed");
         assert_eq!(bus_down.checked_at, 77);
 
-        let no_status = partial_status(true, "unavailable", "no-status", 78);
-        assert!(no_status.available);
+        let no_status = partial_status(false, "unavailable", "no-status", 78);
+        assert!(!no_status.available);
         assert_eq!(no_status.playback_status, "unavailable");
         assert_eq!(no_status.progress, 0);
         assert_eq!(no_status.title, "");
@@ -629,6 +619,7 @@ mod tests {
         assert_eq!(no_player.code, "no-session");
     }
 
+    #[cfg(not(feature = "linux-mpris-validation"))]
     #[test]
     fn gate_keeps_the_capability_unsupported_by_default() {
         // STAGE6 contract: until real-desktop validation is recorded, the
@@ -651,3 +642,7 @@ mod tests {
         assert!(cache.is_none());
     }
 }
+
+#[cfg(all(test, target_os = "linux", feature = "linux-mpris-validation"))]
+#[path = "linux/players_test.rs"]
+mod players_test;

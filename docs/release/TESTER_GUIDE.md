@@ -27,41 +27,14 @@ guessed percentage, a fake successful action, or stale data labeled as live.
 
 ## 2. Installing the validation build
 
-**Status: no packaged candidate build exists yet — pending evidence.** Until a
-versioned candidate is frozen (plan Days 22-23), run the app from source and
-record the exact commit you ran.
+For `candidate/v1.0.0-rc1`, use the matching Windows x64 installer from the [freeze record](CANDIDATE_FREEZE.md#freeze-record).
 
-### Interim: run from source
+1. Open the linked workflow run and download its Windows x64 artifact. Extract the archive to a folder on the Windows test machine.
+2. Read `candidate.txt` and compare its commit and installer filename to the freeze record. From the extracted folder, run `Get-FileHash -Algorithm SHA256 -Path *.exe` in PowerShell. Compare the result with the installer SHA-256 in the freeze record.
+3. Launch the matching installer, record any prompts, and start Glance Bar. Complete the first-run and tray scenarios below.
+4. For the uninstall scenario, quit Glance Bar from the tray and uninstall it from Windows Settings. Check Task Manager for a remaining Glance Bar process.
 
-Prerequisites (see the repository [README](../../README.md) for details):
-
-- Windows 10/11
-- Node.js 20 or later
-- Rust stable toolchain
-- The Tauri 2 platform prerequisites for Windows
-
-Steps:
-
-```bash
-git clone https://github.com/Team-Novara/Glance-Bar.git
-cd Glance-Bar
-git checkout <candidate-commit>        # record this hash in every report
-npm install
-npm run tauri -- dev
-```
-
-### Packaged installer (to be completed when the candidate build exists)
-
-Install, first-launch, and uninstall instructions for the packaged candidate
-will be added here once the build is produced and verified. Until then, treat
-installer behavior as untested and report anything you observe under "shell
-behavior" rather than assuming it is supported.
-
-### Record before every session
-
-- Glance Bar commit hash you are running.
-- Windows version and architecture.
-- Session type: guided checklist or normal work session.
+Record the candidate tag, full commit, installer SHA-256, Windows version and architecture, session type, date and duration in every report.
 
 ## 3. First run
 
@@ -70,10 +43,7 @@ Launch the app. Expected behavior:
 1. A compact status bar window appears; with no media, downloads, or focus
    activity it shows the **Resident** state (CPU / memory / network speeds).
 2. A tray icon appears. Its tooltip reads `Glance Bar`.
-3. The Settings panel language defaults per the app locale and can be switched
-   between English and 简体中文 in Settings. The tray menu does not follow the
-   in-app language switch yet (labels are English; full tray i18n is a backlog
-   item — see [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) §6).
+3. Open Settings from the tray. Switch between English and Simplified Chinese. Reopen the tray menu and bar context menu and check that their labels use the saved language.
 
 ## 4. Tray behavior and window recovery
 
@@ -95,7 +65,7 @@ serious (P0/P1) finding — see the severity definitions in
 
 ## 5. Settings and shell preferences
 
-Open Settings (tray menu `Open Settings`, or Quick Controls → Open Native Settings).
+Open Settings from the tray menu, then repeat from the bar’s right-click menu. Under **Status Templates**, select Media and close the panel. The compact bar should show the selected Media card until 20 seconds after selection, then resume automatic selection. Use Escape on one pass and the close button on the other to check both paths.
 The **Window Behavior** section has four toggles:
 
 | Toggle | Expected behavior |
@@ -124,7 +94,7 @@ performed this reboot, because it is one of the plan's open evidence items.
    allowlisted last error code and last checked time — nothing else.
 2. Copy the diagnostics content and paste it into the bug-report template in
    [PRIVACY_SAFE_DIAGNOSTICS.md](../qa/PRIVACY_SAFE_DIAGNOSTICS.md), filling in
-   build/commit, Windows version, steps, expected, and actual.
+   candidate tag, commit, installer checksum, Windows version, steps, expected, and actual.
 3. Apply that document's verification checklist before submitting: confirm the
    evidence contains **no** file paths, filenames, clipboard text, media
    titles, notification content, usernames, credentials, or raw payloads.

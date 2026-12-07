@@ -28,8 +28,17 @@ export type DownloadObservation = {
   checkedAt: number;
 };
 
+export type MediaSupportedActions = {
+  play: boolean;
+  pause: boolean;
+  previous: boolean;
+  next: boolean;
+};
+
 export type MediaSessionPayload = {
   available: boolean;
+  controllable?: boolean;
+  supportedActions?: MediaSupportedActions;
   playbackStatus: "playing" | "paused" | "unavailable" | "unsupported";
   progress: number;
   positionMs?: number;
@@ -49,9 +58,12 @@ export type MediaSessionCode =
   | "no-status"
   | "no-timeline";
 
+export type MediaSessionObservation = MediaSessionPayload & {
+  code: MediaSessionCode;
+  checkedAt: number;
+};
+
 export type ClipboardPayload = {
-  text: string;
-  sourceApp: string;
   copiedAt: number;
 };
 
@@ -128,6 +140,8 @@ export type HubStoreState = {
 };
 
 export type MusicState = {
+  controllable?: boolean;
+  supportedActions?: MediaSupportedActions;
   title: string;
   subtitle: string;
   time: string;

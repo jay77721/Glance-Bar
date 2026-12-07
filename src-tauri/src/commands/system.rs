@@ -56,18 +56,24 @@ pub async fn get_system_performance(
 
 #[tauri::command]
 pub fn get_overlay_policy(
+    window: tauri::WebviewWindow,
     state: State<'_, SharedDesktopProductState<tauri::Wry>>,
 ) -> OverlayPolicy {
-    let foreground_fullscreen = crate::commands::window::foreground_window_is_fullscreen();
-    let (always_float, avoid_fullscreen) = state
+    let fallback = !cfg!(target_os = "linux");
+    let (always_float, avoid_fullscreen, can_detect_fullscreen) = state
         .lock()
-        .map(|state| {
-            (
-                state.preferences.always_float,
-                state.preferences.avoid_fullscreen,
-            )
+        .ok()
+        .and_then(|state| {
+            let support = state.menu_items.as_ref()?.window_policy;
+            Some((
+                support.always_float && state.preferences.always_float,
+                support.avoid_fullscreen && state.preferences.avoid_fullscreen,
+                support.avoid_fullscreen,
+            ))
         })
-        .unwrap_or((true, true));
+        .unwrap_or((fallback, fallback, fallback));
+    let foreground_fullscreen =
+        can_detect_fullscreen && crate::commands::window::foreground_window_is_fullscreen(&window);
     let should_float =
         compute_overlay_policy(always_float, avoid_fullscreen, foreground_fullscreen);
 
@@ -189,35 +195,6 @@ fn bounded_rate(delta_bytes: u64, elapsed: std::time::Duration) -> u64 {
 }
 
 // ---------------------------------------------------------------------------
-// Autostart — delegated to tauri-plugin-autostart.
-// ---------------------------------------------------------------------------
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-#[tauri::command]
-pub fn get_autostart_enabled(
-    autostart: tauri::State<'_, tauri_plugin_autostart::AutoLaunchManager>,
-) -> bool {
-    autostart.is_enabled().unwrap_or(false)
-}
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-#[tauri::command]
-pub fn set_autostart_enabled(
-    autostart: tauri::State<'_, tauri_plugin_autostart::AutoLaunchManager>,
-    enabled: bool,
-) -> Result<(), String> {
-    if enabled {
-        autostart
-            .enable()
-            .map_err(|e| format!("enable autostart failed: {e}"))?;
-    } else {
-        autostart
-            .disable()
-            .map_err(|e| format!("disable autostart failed: {e}"))?;
-    }
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
 // Honest not-implemented stubs — real providers are pending (Stage 5+).
 // ---------------------------------------------------------------------------
 #[tauri::command]
@@ -237,79 +214,18 @@ pub fn cancel_download() -> Result<DownloadControlResult, String> {
 
 #[tauri::command]
 pub fn install_update() -> Result<DownloadControlResult, String> {
-    Ok(DownloadControlResult { success: true })
+    Ok(DownloadControlResult { success: false })
 }
 
 #[tauri::command]
 pub fn dismiss_notification() -> Result<DownloadControlResult, String> {
-    Ok(DownloadControlResult { success: true })
+    Ok(DownloadControlResult { success: false })
 }
 
-// ---------------------------------------------------------------------------
-// Download folder state — real monitoring for Windows, unsupported elsewhere.
-// ---------------------------------------------------------------------------
-// Stateless, on-demand snapshot of the user's Downloads folder. The event
-// stream (`status-center://download-changed`, emitted by the download monitor)
-// carries live changes; this command gives the provider an immediate snapshot on
-// start so the bar does not wait for the next change event. Mirrors the media
-// session's `get_media_session_status` command.
+/// Seed the download provider from the same scan used by the event monitor.
 #[tauri::command]
 pub fn get_download_state() -> DownloadFolderStatus {
-    #[cfg(windows)]
-    {
-        let now = crate::unix_time_ms();
-        let Some(dir) = crate::monitoring::downloads_dir() else {
-            return DownloadFolderStatus {
-                status: "idle",
-                active_downloads: 0,
-                progress: None,
-                progress_accuracy: "none",
-                controllable: false,
-                code: "unsupported",
-                checked_at: now,
-            };
-        };
-
-        let (count, code) = match crate::monitoring::scan_downloads(&dir) {
-            Ok((_, _, count)) => (count, "available"),
-            Err(code) => (0, code),
-        };
-        if code != "available" {
-            return DownloadFolderStatus {
-                status: "error",
-                active_downloads: 0,
-                progress: None,
-                progress_accuracy: "none",
-                controllable: false,
-                code,
-                checked_at: now,
-            };
-        }
-        let status = if count > 0 { "active" } else { "idle" };
-
-        DownloadFolderStatus {
-            status,
-            active_downloads: count,
-            progress: None,
-            progress_accuracy: "none",
-            controllable: false,
-            code: "available",
-            checked_at: now,
-        }
-    }
-
-    #[cfg(not(windows))]
-    {
-        DownloadFolderStatus {
-            status: "idle",
-            active_downloads: 0,
-            progress: None,
-            progress_accuracy: "none",
-            controllable: false,
-            code: "unsupported",
-            checked_at: crate::unix_time_ms(),
-        }
-    }
+    crate::monitoring::download_snapshot()
 }
 
 // ---------------------------------------------------------------------------
@@ -345,6 +261,12 @@ mod tests {
         assert!(!compute_overlay_policy(false, true, true));
         assert!(!compute_overlay_policy(false, false, false));
         assert!(!compute_overlay_policy(false, false, true));
+    }
+
+    #[test]
+    fn unsupported_actions_report_failure() {
+        assert!(!super::install_update().unwrap().success);
+        assert!(!super::dismiss_notification().unwrap().success);
     }
 
     #[test]

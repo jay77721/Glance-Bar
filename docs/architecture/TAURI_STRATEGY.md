@@ -20,3 +20,5 @@ Tauri is the boundary between the desktop product and operating-system capabilit
 ## Product events
 
 The native shell emits status-center menu and settings events. TypeScript parses these events in `src/runtime/tauri/desktopProductRuntime.ts`; feature hooks turn them into UI and preference actions.
+
+The tray and bar context menus open Settings in the main webview. Rust remembers the current compact position and logical size in memory, then fits the panel within that monitor's work area. The desktop listens for `status-center://open-settings` and `status-center://settings-closed` and reads the current visibility after subscribing to catch requests made during startup. Close, Escape, and hiding the bar restore the compact geometry. Reset Position while Settings is open restores the default bar position on close. The expanded window position never enters stored preferences.

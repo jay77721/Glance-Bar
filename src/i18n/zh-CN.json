@@ -1,10 +1,11 @@
 {
   "common": {
+    "noActivity": "当前无活动",
     "enabled": "当前已开启",
     "disabled": "当前已关闭"
   },
   "shell": {
-    "ariaLabel": "Cober Windows 状态中心"
+    "ariaLabel": "Glance Bar 状态中心"
   },
   "template": {
     "resident": {
@@ -32,7 +33,7 @@
     },
     "clipboard": {
       "label": "剪贴板",
-      "description": "展示最近复制的内容及来源。",
+      "description": "复制文本时显示简短提示。",
       "eyebrow": "剪贴板"
     },
     "focus": {
@@ -82,10 +83,7 @@
       "detail": "KB5039302"
     },
     "clipboard": {
-      "title": "已复制内容",
-      "subtitle": "剪贴板更新",
-      "detail": "来自浏览器",
-      "copiedText": "https://github.com/jay77721/Cober-Windows-Bar"
+      "title": "暂无复制记录"
     },
     "focus": {
       "title": "专注模式",
@@ -107,6 +105,7 @@
     }
   },
   "settings": {
+    "windowPolicyUnavailable": "当前桌面会话不支持此功能。",
     "panel": {
       "ariaLabel": "状态中心设置",
       "title": "状态中心设置",
@@ -139,8 +138,9 @@
         "inactiveLabel": "可自由拖拉"
       },
       "autostart": {
-        "title": "开机自启",
-        "description": "系统启动时自动运行状态中心。"
+        "title": "登录时启动",
+        "description": "登录系统时自动打开 Glance Bar。",
+        "writeFailed": "未能更改登录时启动设置，请重试。"
       }
     },
     "actions": {
@@ -149,7 +149,7 @@
       "openNativeSettings": "打开原生设置入口",
       "recallStatusCenter": "召回状态中心",
       "quickPanelTitle": "快捷控制",
-      "quickPanelDescription": "象 Windows 11 状态中心一样快速调整当前窗口行为。"
+      "quickPanelDescription": "调整状态栏窗口的行为。"
     },
     "language": {
       "title": "语言",
@@ -188,7 +188,7 @@
     "inProgress": "进行中",
     "systemTaskProcessing": "系统任务处理中",
     "desktopNotification": "桌面通知",
-    "clipboardUpdated": "已复制内容",
+    "clipboardUpdated": "已复制",
     "recentMessage": "最近消息",
     "newNotificationReceived": "收到新的通知",
     "notificationCenter": "通知中心",
@@ -198,8 +198,7 @@
     "focusSessionEnded": "专注会话已结束",
     "focusSessionEndedDetail": "该会话已不再活动",
     "doNotDisturb": "请不打扰",
-    "profileModeEnabled": "{{profile}} 模式已启用",
-    "focusAssistEnabled": "专注助手已启用"
+    "profileModeEnabled": "{{profile}} 模式已启用"
   },
   "diagnostics": {
     "live": "实时",
@@ -212,6 +211,8 @@
     "mock": "模拟"
   },
   "media": {
+    "playing": "正在播放",
+    "paused": "已暂停",
     "progressUnknown": "媒体播放进度不可用",
     "previous": "上一首",
     "play": "播放",
@@ -223,10 +224,6 @@
     },
     "controlFailed": "无法控制播放"
   },
-  "clipboard": {
-    "openInBrowser": "打开浏览器",
-    "openFailed": "无法打开链接"
-  },
   "focus": {
     "stop": "结束专注",
     "stopFailed": "无法结束专注"
@@ -236,7 +233,26 @@
     "resume": "继续下载",
     "cancel": "取消下载",
     "controlFailed": "下载控制失败",
-    "progressUnknown": "下载进度不可用"
+    "progressUnknown": "下载进度不可用",
+    "observation": {
+      "active": {
+        "title_one": "正在下载",
+        "title_other": "正在下载 {{count}} 项",
+        "detail": "进行中"
+      },
+      "completed": {
+        "title": "下载已完成",
+        "detail": "已保存至下载文件夹"
+      },
+      "ended_unknown": {
+        "title": "下载已结束",
+        "detail": "无法确认下载结果"
+      },
+      "error": {
+        "title": "下载状态不可用",
+        "detail": "无法读取下载活动"
+      }
+    }
   },
   "update": {
     "installNow": "立即安装",
@@ -247,7 +263,7 @@
     "dismissFailed": "无法关闭通知"
   },
   "notFound": {
-    "title": "Cober 页面未找到",
+    "title": "找不到此页面",
     "openDesktop": "打开 /desktop"
   },
   "developer": {

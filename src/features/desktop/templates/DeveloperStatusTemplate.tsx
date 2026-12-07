@@ -16,8 +16,8 @@ export function DeveloperStatusTemplate({ state }: DeveloperStatusTemplateProps)
 
   return (
     <>
-      <div className="product-status-icon product-status-icon-developer" aria-hidden="true">
-        <Terminal size={20} strokeWidth={2.2} />
+      <div className="product-status-icon product-status-icon-developer">
+        <Terminal size={20} strokeWidth={2.2} aria-hidden="true" />
         <GuestSourceHealthIndicator sourceHealth={state.sourceHealth} />
       </div>
       <DesktopStatusTemplateFrame

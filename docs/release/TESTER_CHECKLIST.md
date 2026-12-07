@@ -7,8 +7,7 @@
 > behavioral expectations referenced below are defined in
 > [MVP_SCENARIO_MATRIX.md](../product/MVP_SCENARIO_MATRIX.md).
 
-Record for every session: tester name or initials, Glance Bar commit, Windows
-version, session type, date, and duration.
+For each session, record `candidate/v1.0.0-rc1`, its full commit and installer SHA-256 from the [freeze record](CANDIDATE_FREEZE.md#freeze-record) with your name or initials, Windows version and architecture, session type, date and duration.
 
 ## Severity definitions
 
@@ -113,6 +112,9 @@ Use Windows Focus Assist (name and location vary by Windows version).
   record your configuration): move the bar to a second monitor, restart, and
   note where it reappears.
 
+- [ ] Open Settings from both the tray and the bar’s right-click menu. Select Media in Status Templates and close the panel. The compact bar should display Media until 20 seconds after selection. On the second pass, use Escape to close Settings and confirm that the compact bar returns.
+- [ ] Start the app with sample text already copied. It stays silent. With no higher-priority card active, copy a sample URL and copy it again three seconds later. Check that only “Copied” appears and that it clears five seconds after the second observation. Record only timing and outcomes.
+
 ### Part 5 — Preference persistence (about 5 minutes)
 
 - [ ] Change several preferences (toggles, language, position). After each
@@ -153,7 +155,9 @@ Answer all six for every session (plan Days 24-27):
 
 ```text
 Tester:
-Commit / build:
+Candidate tag:
+Full commit:
+Installer SHA-256:
 Windows version:
 Session type (guided / normal work) and duration:
 

@@ -19,6 +19,12 @@ const ShowcasePage = lazy(() =>
 export default function App() {
   const [path, setPath] = useState(() => window.location.pathname);
 
+  const { i18n } = useTranslation();
+  const displayedLanguage = i18n.resolvedLanguage;
+  useEffect(() => {
+    if (displayedLanguage) document.documentElement.lang = displayedLanguage;
+  }, [displayedLanguage]);
+
   useEffect(() => {
     if (window.location.pathname === "/") {
       window.history.replaceState(null, "", "/desktop");

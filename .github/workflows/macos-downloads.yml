@@ -1,0 +1,50 @@
+name: macOS browser download observation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["browser-validation/macos-download-*"]
+  pull_request:
+    paths:
+      - ".github/workflows/macos-downloads.yml"
+      - "scripts/test-browser-downloads.mjs"
+      - "scripts/fixtures/firefox-downloads.mjs"
+      - "src-tauri/Cargo.*"
+      - "src-tauri/Info.plist"
+      - "src-tauri/src/monitoring/downloads.rs"
+      - "src/runtime/system/systemMonitorRuntime*"
+      - "src/providers/impl/real/realDownloadProvider*"
+
+permissions:
+  contents: read
+
+jobs:
+  browser-downloads:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      GLANCE_CHROMIUM: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+      GLANCE_FIREFOX: /Applications/Firefox.app/Contents/MacOS/firefox
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Validate desktop preflight and default-off native snapshot
+        run: |
+          plutil -lint src-tauri/Info.plist
+          ./node_modules/.bin/vitest run src/providers/impl/real/realDownloadProvider.test.ts src/runtime/system/systemMonitorRuntime.test.ts src/features/desktop/DesktopPage.vitest.tsx
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib monitoring::downloads::tests::standard_macos_build_returns_unsupported -- --exact
+      - name: Observe real browser transfers in the disposable account's Downloads folder
+        run: |
+          test -x "$GLANCE_CHROMIUM"
+          test -x "$GLANCE_FIREFOX"
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --features macos-downloads-validation monitoring::downloads::folder::tests::denied_test_directory_is_unavailable_and_recovers -- --exact
+          node scripts/test-browser-downloads.mjs
+          node scripts/test-browser-downloads.mjs --firefox

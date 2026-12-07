@@ -6,7 +6,9 @@ dist
 Thumbs.db
 .vite
 .cache
+__pycache__/
 .codegraph/
+/.cxworkflow/
 .nezha/
 output/
 npm-debug.log*

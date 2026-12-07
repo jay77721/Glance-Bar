@@ -73,7 +73,7 @@ describe("MediaStatusTemplate", () => {
     const state = mockMediaState();
     render(<MediaStatusTemplate state={state} />);
 
-    expect(screen.getByText("Native")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Native" })).toBeInTheDocument();
   });
 
   it("uses an indeterminate rail when a native session has no timeline", () => {

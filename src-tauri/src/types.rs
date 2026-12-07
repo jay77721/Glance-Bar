@@ -121,6 +121,21 @@ pub struct StatusWindowPosition {
     pub scale_factor_milli: u16,
 }
 
+#[derive(Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowPolicySupport {
+    pub always_float: bool,
+    pub avoid_fullscreen: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusCenterSettingsSnapshot {
+    pub preferences: DesktopStatusPreferences,
+    #[cfg(target_os = "linux")]
+    pub window_policy: WindowPolicySupport,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusCenterSettingsPayload {
@@ -141,6 +156,7 @@ pub struct StatusCenterMenuActionPayload {
 }
 
 pub struct StatusCenterMenuItems<R: tauri::Runtime> {
+    pub window_policy: WindowPolicySupport,
     pub menu: Menu<R>,
     pub always_float: tauri::menu::CheckMenuItem<R>,
     pub avoid_fullscreen: tauri::menu::CheckMenuItem<R>,
@@ -159,10 +175,18 @@ pub struct SystemPerformanceCache {
     pub network_sample: Option<NetworkSample>,
 }
 
+/// Transient compact geometry. Settings changes never write this to preferences.
+#[derive(Clone)]
+pub(crate) struct CompactStatusWindow {
+    pub position: Option<StatusWindowPosition>,
+    pub size: tauri::LogicalSize<f64>,
+}
+
 pub struct DesktopProductState<R: tauri::Runtime> {
     pub preferences: DesktopStatusPreferences,
     pub menu_items: Option<StatusCenterMenuItems<R>>,
     pub perf_cache: SystemPerformanceCache,
+    pub(crate) compact_window: Option<CompactStatusWindow>,
 }
 
 impl<R: tauri::Runtime> Default for DesktopProductState<R> {
@@ -171,6 +195,7 @@ impl<R: tauri::Runtime> Default for DesktopProductState<R> {
             preferences: DesktopStatusPreferences::default(),
             menu_items: None,
             perf_cache: SystemPerformanceCache::default(),
+            compact_window: None,
         }
     }
 }
@@ -219,10 +244,21 @@ pub struct GuestProviderCapabilitiesPayload {
     pub providers: Vec<GuestProviderCapability>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Copy, Default, PartialEq, Serialize)]
+pub struct MediaSupportedActions {
+    pub play: bool,
+    pub pause: bool,
+    pub previous: bool,
+    pub next: bool,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaSessionStatus {
     pub available: bool,
+    pub controllable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supported_actions: Option<MediaSupportedActions>,
     pub playback_status: &'static str,
     pub progress: u8,
     pub position_ms: Option<u64>,
@@ -273,9 +309,7 @@ pub struct SystemPerformanceStatusPayload {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ClipboardContent {
-    pub text: String,
-    pub source_app: String,
+pub struct ClipboardNotice {
     pub copied_at: u64,
 }
 

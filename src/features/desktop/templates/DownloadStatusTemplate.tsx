@@ -26,6 +26,12 @@ function useDownloadPaused(): [boolean, () => void] {
 export function DownloadStatusTemplate({ state }: DownloadStatusTemplateProps) {
   const { t } = useTranslation();
   const copy = getDesktopStatusTemplateChromeCopy();
+  const observation =
+    state.source === "system" && state.activeDownloads !== undefined ? state.status : undefined;
+  const title = observation
+    ? t(`download.observation.${observation}.title`, { count: state.activeDownloads })
+    : state.title;
+  const detail = observation ? t(`download.observation.${observation}.detail`) : state.detail;
   const canControl = state.controllable ?? state.source === "mock";
   const hasExactProgress =
     state.progressAccuracy === "exact" ||
@@ -46,18 +52,18 @@ export function DownloadStatusTemplate({ state }: DownloadStatusTemplateProps) {
 
   return (
     <>
-      <div className="product-status-icon product-status-icon-download" aria-hidden="true">
-        <Download size={20} strokeWidth={2.2} />
+      <div className="product-status-icon product-status-icon-download">
+        <Download size={20} strokeWidth={2.2} aria-hidden="true" />
         <GuestSourceHealthIndicator sourceHealth={state.sourceHealth} />
       </div>
       <DesktopStatusTemplateFrame
         eyebrow={copy.downloadEyebrow}
-        title={state.title}
-        subtitle={state.subtitle}
+        title={title}
+        subtitle={observation ? t("aggregation.downloadTask") : state.subtitle}
         meta={
           <span className="product-status-template-meta-actions">
             <span>
-              <span>{state.detail}</span>
+              <span>{detail}</span>
               {indeterminate ? null : <span>{state.progress}%</span>}
             </span>
             {canControl ? (

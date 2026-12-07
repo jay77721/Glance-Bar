@@ -85,7 +85,7 @@ function makeFocusState(overrides: Partial<FocusAssistState> = {}): FocusAssistS
   };
 }
 
-async function flushMicrotasks(times = 4): Promise<void> {
+async function flushMicrotasks(times = 8): Promise<void> {
   for (let i = 0; i < times; i += 1) {
     await Promise.resolve();
   }
@@ -122,7 +122,7 @@ describe("createRealFocusProvider", () => {
         mock: false,
       });
       expect(provider.capabilities).toEqual([
-        { id: "focus", kind: "focus", origin: "real", support: "available" },
+        { id: "focus", kind: "focus", origin: "real", support: "preflight" },
       ]);
     });
   });
@@ -174,6 +174,31 @@ describe("createRealFocusProvider", () => {
       expect(provider.status().health).toBe("Healthy");
     });
 
+    it("keeps a default native build unsupported until it reports an observable state", async () => {
+      const { fire } = captureListen();
+      const unavailable = makeFocusState({
+        active: false,
+        controllable: false,
+        code: "unsupported",
+      });
+      stubTauriFocus(makeFocusInvoke(unavailable));
+      const provider = createRealFocusProvider();
+      const events = collectEvents(provider);
+      provider.start();
+      await flushMicrotasks();
+
+      expect(provider.capabilities[0]?.support).toBe("unsupported");
+      expect(events).toHaveLength(0);
+      fire({
+        ...unavailable,
+        active: true,
+        code: "available",
+        checkedAt: unavailable.checkedAt + 1,
+      });
+      expect(provider.capabilities[0]?.support).toBe("available");
+      expect(events[0]?.payload).toMatchObject({ active: true, controllable: false });
+    });
+
     it("does not let a delayed initial snapshot overwrite a newer event", async () => {
       const { fire } = captureListen();
       let resolveInitial!: (value: unknown) => void;
@@ -201,6 +226,33 @@ describe("createRealFocusProvider", () => {
 
       expect(events).toHaveLength(1);
       expect(events[0]?.payload).toMatchObject({ profile: "alarms-only" });
+    });
+
+    it("confirms read-only support even while idle and withdraws a session if the source disappears", async () => {
+      vi.stubGlobal("navigator", { platform: "Linux" });
+      const { fire } = captureListen();
+      const idle = makeFocusState({ active: false, controllable: false, profile: "" });
+      stubTauriFocus(makeFocusInvoke(idle));
+      const provider = createRealFocusProvider();
+      const events = collectEvents(provider);
+      provider.start();
+      await flushMicrotasks();
+
+      expect(provider.capabilities[0]?.support).toBe("available");
+      expect(events).toHaveLength(0);
+      fire({ ...idle, active: true, checkedAt: idle.checkedAt + 1 });
+      fire({ ...idle, code: "unsupported", checkedAt: idle.checkedAt + 2 });
+      expect(provider.capabilities[0]?.support).toBe("unsupported");
+      expect(events.at(-1)).toMatchObject({
+        expiresAt: idle.checkedAt + 2,
+        payload: { code: "unsupported", controllable: false },
+      });
+
+      fire({ ...idle, active: true, checkedAt: idle.checkedAt + 1 });
+      expect(provider.capabilities[0]?.support).toBe("unsupported");
+      fire({ ...idle, checkedAt: idle.checkedAt + 3 });
+      expect(events).toHaveLength(2);
+      expect(provider.capabilities[0]?.support).toBe("available");
     });
 
     it("marks native read errors degraded without presenting a fake completion", async () => {
@@ -256,6 +308,8 @@ describe("createRealFocusProvider", () => {
     it("unlistens when registration resolves after stop", async () => {
       let resolveListen!: (unlisten: () => void) => void;
       const lateUnlisten = vi.fn();
+      const read = vi.fn(makeFocusInvoke(makeFocusState()));
+      stubTauriFocus(read);
       listenMock.mockImplementation(
         () =>
           new Promise<() => void>((resolve) => {
@@ -270,6 +324,7 @@ describe("createRealFocusProvider", () => {
       await flushMicrotasks();
 
       expect(lateUnlisten).toHaveBeenCalledTimes(1);
+      expect(read).not.toHaveBeenCalled();
     });
   });
 

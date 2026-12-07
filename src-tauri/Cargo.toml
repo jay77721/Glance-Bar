@@ -11,6 +11,18 @@ default-run = "app"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+[features]
+linux-downloads-validation = ["dep:dirs"]
+macos-downloads-validation = ["objc2-foundation/NSPathUtilities"]
+linux-mpris-validation = []
+linux-focus-validation = []
+linux-x11-window-validation = []
+macos-window-check = []
+
+[[example]]
+name = "macos_window_level"
+required-features = ["macos-window-check"]
+
 [lib]
 name = "app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -29,10 +41,13 @@ sysinfo = "0.30"
 arboard = "3"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "2.3.2"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios", target_os = "linux")))'.dependencies]
 tauri-plugin-autostart = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_System_Com"] }
+dirs = "6"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_DataExchange", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_System_Com"] }
 windows = { version = "0.58", features = ["Foundation", "Media_Control", "Win32_System_WinRT"] }
 winreg = "0.52"
 
@@ -52,9 +67,19 @@ objc2-media-player = { version = "0.3", features = ["MPNowPlayingInfoCenter", "M
 # tauri-plugin-opener already pulls zbus 5.x on Linux — pinning the doc's
 # zbus "4" would compile a second full D-Bus stack into every Linux build.
 [target.'cfg(target_os = "linux")'.dependencies]
+dirs = { version = "6", optional = true }
 x11rb = { version = "0.13", features = ["allow-unsafe-code"] }
 zbus = "5"
+tokio = { version = "1", features = ["sync", "time"] }
 # Same version tauri 2.x already locks (0.6.2): names the rwh 0.6
 # `HasWindowHandle` impl tauri provides for `WebviewWindow` so window/linux.rs
 # can read the X11 window id. No new code is compiled by this line.
 raw-window-handle = "0.6"
+# Same 0.18 series the GTK stack tauri already locks resolves (gio 0.18.4 /
+# glib 0.18.5, Cargo.lock): libgio is already loaded at runtime by the
+# GTK-based app, so this line compiles no new packages — it only names the
+# existing binding stack for the gated Linux focus reader
+# (commands/focus/linux.rs; docs/plans/LINUX_FOCUS_FEASIBILITY.md). A newer
+# series would compile a second full glib stack, exactly like the zbus
+# alignment above.
+gio = "0.18"

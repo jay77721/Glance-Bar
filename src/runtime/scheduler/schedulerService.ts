@@ -8,7 +8,7 @@
  * (250ms `setInterval`) that powers the 15s media/resident alternation.
  *
  * It is paired with `src/state/desktopStatusScheduler.ts`, which is the
- * **resolver snapshot path**: a pure function called once per React render
+ * **resolver snapshot path**: a pure function called for standalone snapshots
  * from `src/state/desktopStatusState.ts` (the resolver). The resolver
  * computes a single decision from a snapshot of inputs.
  *
@@ -20,18 +20,17 @@
 
 import type { DesktopStatusKind } from "@/entities";
 import { DESKTOP_STATUS_PRIORITY_ORDER } from "@/entities/status/config";
+import { isPreferenceActive } from "@/state/desktopStatusScheduler";
+export { DESKTOP_STATUS_PREFERRED_WINDOW_MS } from "@/state/desktopStatusScheduler";
 
 import { dedupeKindsOrEmpty } from "../../shared/lib/runtimeGuards";
 
 export const DESKTOP_STATUS_FALLBACK_KIND: DesktopStatusKind = "resident";
 export const DESKTOP_STATUS_STABILITY_WINDOW_MS = 6_000;
-export const DESKTOP_STATUS_PREFERRED_WINDOW_MS = 20_000;
 export const DESKTOP_STATUS_PREEMPTION_WINDOW_MS = 12_000;
 
 export const DESKTOP_STATUS_MEDIA_DURATION_MS = 15_000;
 export const DESKTOP_STATUS_RESIDENT_DURATION_MS = 8_000;
-
-const CLIPBOARD_DISPLAY_WINDOW_MS = 5_000;
 
 export type ScheduleDecision = {
   kind: DesktopStatusKind;
@@ -46,8 +45,6 @@ type ScheduleState = {
   preferredKind?: DesktopStatusKind;
   preferredUntil?: number;
   activatedAtByKind: Partial<Record<DesktopStatusKind, number>>;
-  clipboardStartedAt?: number;
-  clipboardCopiedAt?: number;
 };
 
 type Listener = (decision: ScheduleDecision) => void;
@@ -116,8 +113,6 @@ export function createSchedulerService() {
     activeKinds: [],
     availableKinds: [],
     activatedAtByKind: {},
-    clipboardCopiedAt: undefined,
-    clipboardStartedAt: undefined,
   };
 
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -133,23 +128,10 @@ export function createSchedulerService() {
     const activeKinds = filterKnownKinds(dedupeKindsOrEmpty(state.activeKinds));
     const activeAvailableKinds = activeKinds.filter((kind) => availableKinds.includes(kind));
 
-    const clipboardExpired =
-      state.clipboardStartedAt !== undefined &&
-      now - state.clipboardStartedAt >= CLIPBOARD_DISPLAY_WINDOW_MS;
-
-    const effectiveActiveKinds = clipboardExpired
-      ? activeAvailableKinds.filter((k) => k !== "clipboard")
-      : activeAvailableKinds;
-
-    const preferredStillPinned =
-      state.preferredKind &&
-      availableKinds.includes(state.preferredKind) &&
-      isWithinWindow(state.preferredUntil, now, DESKTOP_STATUS_PREFERRED_WINDOW_MS * 4);
-
     if (
       state.preferredKind &&
       availableKinds.includes(state.preferredKind) &&
-      preferredStillPinned
+      isPreferenceActive(state.preferredUntil, now)
     ) {
       return {
         kind: state.preferredKind,
@@ -158,8 +140,8 @@ export function createSchedulerService() {
     }
 
     if (
-      shouldConsiderMediaResidentAlternation(effectiveActiveKinds, availableKinds) &&
-      !effectiveActiveKinds.some((kind) => {
+      shouldConsiderMediaResidentAlternation(activeAvailableKinds, availableKinds) &&
+      !activeAvailableKinds.some((kind) => {
         const priority = DESKTOP_STATUS_PRIORITY_ORDER.indexOf(kind);
         return priority !== -1 && priority < DESKTOP_STATUS_PRIORITY_ORDER.indexOf("media");
       })
@@ -179,7 +161,7 @@ export function createSchedulerService() {
           state.currentKind,
           now,
           state.changedAt,
-          effectiveActiveKinds,
+          activeAvailableKinds,
           availableKinds,
         );
         return {
@@ -191,12 +173,12 @@ export function createSchedulerService() {
 
     const previousStillStable =
       state.currentKind &&
-      effectiveActiveKinds.includes(state.currentKind) &&
+      activeAvailableKinds.includes(state.currentKind) &&
       isWithinWindow(state.changedAt, now, DESKTOP_STATUS_STABILITY_WINDOW_MS);
 
     if (previousStillStable) {
       const previousPriority = DESKTOP_STATUS_PRIORITY_ORDER.indexOf(state.currentKind);
-      const canPreemptPrevious = effectiveActiveKinds.some((kind) => {
+      const canPreemptPrevious = activeAvailableKinds.some((kind) => {
         const priority = DESKTOP_STATUS_PRIORITY_ORDER.indexOf(kind);
         const activatedAt = state.activatedAtByKind[kind];
         return (
@@ -212,7 +194,7 @@ export function createSchedulerService() {
     }
 
     for (const kind of DESKTOP_STATUS_PRIORITY_ORDER) {
-      if (effectiveActiveKinds.includes(kind)) {
+      if (activeAvailableKinds.includes(kind)) {
         return { kind, changed: kind !== state.currentKind };
       }
     }
@@ -274,13 +256,6 @@ export function createSchedulerService() {
       if (!active.includes(kind)) {
         delete state.activatedAtByKind[kind];
       }
-    }
-
-    if (active.includes("clipboard") && state.clipboardStartedAt === undefined) {
-      state.clipboardStartedAt = now;
-    }
-    if (!active.includes("clipboard")) {
-      state.clipboardStartedAt = undefined;
     }
 
     const decision = computeDecision(now);

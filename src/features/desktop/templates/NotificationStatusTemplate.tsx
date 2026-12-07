@@ -22,15 +22,15 @@ export function NotificationStatusTemplate({ state }: NotificationStatusTemplate
 
   const handleDismiss = useCallback(async () => {
     const result = await dismissNotification();
-    if (result && !result.success) {
+    if (!result?.success) {
       showToast(t("notification.dismissFailed"));
     }
   }, [showToast, t]);
 
   return (
     <>
-      <div className="product-status-icon product-status-icon-notification" aria-hidden="true">
-        <Bell size={20} strokeWidth={2.2} />
+      <div className="product-status-icon product-status-icon-notification">
+        <Bell size={20} strokeWidth={2.2} aria-hidden="true" />
         <GuestSourceHealthIndicator sourceHealth={state.sourceHealth} />
       </div>
       <DesktopStatusTemplateFrame

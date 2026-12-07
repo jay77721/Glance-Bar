@@ -1,6 +1,18 @@
 import { listen } from "@tauri-apps/api/event";
 
-import type { DownloadObservation, FocusAssistCode, MediaSessionCode } from "@/entities";
+import type {
+  ClipboardPayload,
+  DownloadObservation,
+  FocusAssistCode,
+  MediaSessionCode,
+  MediaSessionObservation,
+} from "@/entities";
+import {
+  isDownloadCount,
+  isOptionalNonNegativeNumber,
+  parseClipboardNotice,
+  parseMediaSupportedActions,
+} from "@/shared/lib/runtimeGuards";
 
 import { getTauriInvoke, type TauriInvoke } from "../tauri/tauriRuntime";
 
@@ -13,7 +25,6 @@ export const NOTIFICATIONS_CHANGED_EVENT = "status-center://notifications-change
 export const CLIPBOARD_CHANGED_EVENT = "status-center://clipboard-changed";
 export const MEDIA_SESSION_CHANGED_EVENT = "status-center://media-session-changed";
 export const DOWNLOAD_CHANGED_EVENT = "status-center://download-changed";
-const MAX_ACTIVE_DOWNLOADS = 1_000;
 
 export type FocusAssistState = {
   active: boolean;
@@ -28,23 +39,9 @@ export type NotificationSummary = {
   checkedAt: number;
 };
 
-export type ClipboardChangedPayload = {
-  text: string;
-  sourceApp: string;
-  copiedAt: number;
-};
+export type ClipboardChangedPayload = ClipboardPayload;
 
-export type MediaSessionChangedPayload = {
-  available: boolean;
-  playbackStatus: "playing" | "paused" | "unavailable" | "unsupported";
-  progress: number;
-  positionMs?: number;
-  durationMs?: number;
-  title?: string;
-  artist?: string;
-  code: MediaSessionCode;
-  checkedAt: number;
-};
+export type MediaSessionChangedPayload = MediaSessionObservation;
 
 export type DownloadChangedPayload = DownloadObservation;
 
@@ -98,20 +95,9 @@ export function onFocusAssistChanged(
   });
 }
 
-/**
- * Whether the real Focus Assist monitor can run in the current environment.
- * The native implementation is Windows-only and requires the Tauri bridge;
- * browser previews and non-Windows builds must advertise an unsupported
- * capability instead of implying that a live OS observation exists.
- */
-export function getFocusAssistMonitorSupport(): "available" | "unsupported" {
-  if (!getTauriInvoke()) {
-    return "unsupported";
-  }
-  if (typeof navigator !== "undefined" && /Win/.test(navigator.platform)) {
-    return "available";
-  }
-  return "unsupported";
+/** A native bridge can be probed. Only its observation can establish support. */
+export function getFocusAssistMonitorSupport(): "preflight" | "unsupported" {
+  return getTauriInvoke() ? "preflight" : "unsupported";
 }
 
 export function parseFocusAssistState(value: unknown): FocusAssistState | undefined {
@@ -163,10 +149,11 @@ export function onNotificationsChanged(
 }
 
 export function onClipboardChanged(
-  handler: (content: ClipboardChangedPayload) => void,
+  handler: (notice: ClipboardChangedPayload) => void,
 ): Promise<() => void> {
-  return listen<ClipboardChangedPayload>(CLIPBOARD_CHANGED_EVENT, (event) => {
-    handler(event.payload);
+  return listen<unknown>(CLIPBOARD_CHANGED_EVENT, ({ payload }) => {
+    const notice = parseClipboardNotice(payload);
+    if (notice && notice.copiedAt <= Date.now()) handler(notice);
   });
 }
 
@@ -193,8 +180,11 @@ export function parseMediaSessionChangedPayload(
   const progress = record.progress;
   const checkedAt = record.checkedAt;
 
+  const supportedActions = parseMediaSupportedActions(record.supportedActions);
   if (
     typeof record.available !== "boolean" ||
+    (record.controllable !== undefined && typeof record.controllable !== "boolean") ||
+    (record.supportedActions !== undefined && !supportedActions) ||
     (playbackStatus !== "playing" &&
       playbackStatus !== "paused" &&
       playbackStatus !== "unavailable" &&
@@ -204,6 +194,7 @@ export function parseMediaSessionChangedPayload(
     progress < 0 ||
     progress > 100 ||
     !isMediaSessionCode(code) ||
+    (code === "unsupported" && record.available) ||
     typeof checkedAt !== "number" ||
     !Number.isSafeInteger(checkedAt) ||
     checkedAt < 0 ||
@@ -212,13 +203,11 @@ export function parseMediaSessionChangedPayload(
     return undefined;
   }
 
-  const positionMs = record.positionMs;
-  const durationMs = record.durationMs;
+  const positionMs = record.positionMs ?? undefined;
+  const durationMs = record.durationMs ?? undefined;
   if (
-    (positionMs !== undefined &&
-      (typeof positionMs !== "number" || !Number.isFinite(positionMs) || positionMs < 0)) ||
-    (durationMs !== undefined &&
-      (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0)) ||
+    !isOptionalNonNegativeNumber(positionMs) ||
+    !isOptionalNonNegativeNumber(durationMs) ||
     (record.title !== undefined && typeof record.title !== "string") ||
     (record.artist !== undefined && typeof record.artist !== "string")
   ) {
@@ -227,6 +216,8 @@ export function parseMediaSessionChangedPayload(
 
   return {
     available: record.available,
+    ...(record.controllable !== undefined && { controllable: record.controllable }),
+    ...(supportedActions && { supportedActions }),
     playbackStatus,
     progress: Math.round(progress),
     positionMs,
@@ -252,22 +243,11 @@ function isMediaSessionCode(value: unknown): value is MediaSessionCode {
   );
 }
 
-/**
- * Whether real download folder monitoring is available in this environment.
- *
- * Monitoring is Windows-only for the MVP and requires the Tauri native runtime
- * (no runtime => we are outside the desktop app, e.g. a plain browser dev server).
- * The provider uses this to set its capability `support` fact: "available" only
- * when real monitoring works, "unsupported" otherwise (cross-platform stub).
- */
-export function getDownloadMonitorSupport(): "available" | "unsupported" {
-  if (!getTauriInvoke()) {
-    return "unsupported";
-  }
-  if (typeof navigator !== "undefined" && /Win/.test(navigator.platform)) {
-    return "available";
-  }
-  return "unsupported";
+/** Linux and macOS require a native build and a readable Downloads directory. */
+export function getDownloadMonitorSupport(): "available" | "preflight" | "unsupported" {
+  if (!getTauriInvoke() || typeof navigator === "undefined") return "unsupported";
+  if (/Win/.test(navigator.platform)) return "available";
+  return /^(Linux|Mac)/.test(navigator.platform) ? "preflight" : "unsupported";
 }
 
 export function onDownloadChanged(
@@ -320,10 +300,7 @@ export function parseDownloadChangedPayload(value: unknown): DownloadChangedPayl
     return undefined;
   }
   if (
-    typeof activeDownloads !== "number" ||
-    !Number.isSafeInteger(activeDownloads) ||
-    activeDownloads < 0 ||
-    activeDownloads > MAX_ACTIVE_DOWNLOADS ||
+    !isDownloadCount(activeDownloads) ||
     typeof record.controllable !== "boolean" ||
     typeof record.checkedAt !== "number" ||
     !Number.isSafeInteger(record.checkedAt) ||
@@ -334,7 +311,8 @@ export function parseDownloadChangedPayload(value: unknown): DownloadChangedPayl
     return undefined;
   }
 
-  const rawProgress = record.progress;
+  // Rust Option::None arrives as JSON null. Older fixtures omit the field.
+  const rawProgress = record.progress ?? undefined;
   if (
     rawProgress !== undefined &&
     (typeof rawProgress !== "number" || !Number.isFinite(rawProgress))

@@ -1,24 +1,9 @@
 # Product Roadmap
 
-This is the product-facing summary. [GLANCE_BAR_PLAN.md](../plans/GLANCE_BAR_PLAN.md) is the authoritative execution plan.
+Windows field testing, Linux desktop development and macOS desktop development run in parallel. Each platform has its own validation builds and acceptance criteria. [Unified execution plan](../plans/GLANCE_BAR_PLAN.md)
 
-The near-term product-validation scope and release criteria are defined in [MVP_LAUNCH_PLAN.md](MVP_LAUNCH_PLAN.md).
+## Delivery milestones — 2026-12-01
 
-## Current checkpoint — 2026-09-05
-
-The current Windows-first implementation checkpoint is merged on `main` and its full CI matrix is green. The next roadmap step is evidence collection, not new integrations: packaged Windows install/tray/autostart/restart/multi-monitor/uninstall checks, a workday soak, and three tester sessions. Until those are recorded, the limited-release decision stays deferred.
-
-## Current product baseline
-
-Glance Bar has a functional Tauri shell, desktop and showcase surfaces, a provider-driven event pipeline, mock and real provider implementations, status scheduling, preferences, tray interaction, and automated unit coverage.
-
-## Next product outcomes
-
-1. Validate the already-implemented real-provider states on packaged Windows builds through capability reporting, diagnostics, and platform evidence.
-2. Complete platform-specific behavior for macOS and Linux without weakening Windows behavior.
-3. Refine status templates and provider health UI from real usage feedback.
-4. Keep the status center privacy-safe, compact, and stable as new sources are added.
-
-## Planning rule
-
-Treat platform work as capability work, not as a claim of feature parity. A source is available only when its runtime capability, provider lifecycle, event contract, and user-visible fallback behavior have all been validated.
+1. **Windows RC1.** The candidate is frozen at `candidate/v1.0.0-rc1`. Complete the physical media, downloads, focus and shell scenarios, the six-hour workday and two sessions with each of three testers before considering a limited release. [Windows release decision](../release/RELEASE_DECISION_TEMPLATE.md)
+2. **Linux desktop.** Deliver an x64 Debian package with a desktop launcher. Exercise read-only MPRIS on the installed bar with real players, including changes, exit and recovery. Follow with X11 window behavior and GNOME/KDE focus observation. [Linux and macOS package validation](https://github.com/Team-Novara/Glance-Bar/blob/2522295eb0f7680e1fbfb9ba345b0261c0c31914/docs/qa/UNIX_PACKAGE_VALIDATION.md#verified-integration-packages--2026-12-01)
+3. **macOS desktop.** Deliver an Apple Silicon app, verify launch and the Always Float preference, and test whether the public Now Playing source can observe another app. Continue with tray recall, relaunch, display changes and fullscreen Spaces on a Mac. [Platform capabilities](../plans/PLATFORM_CAPABILITY_MATRIX.md)

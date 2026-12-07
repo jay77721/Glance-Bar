@@ -51,16 +51,14 @@ function makeEvent(overrides?: Partial<HubEvent>): HubEvent {
 }
 
 /** Factory for a clipboard HubEvent with a typed payload. */
-function makeClipboardEvent(text: string): HubEvent {
+function makeClipboardEvent(copiedAt: number): HubEvent {
   return {
     id: `clip-${nextEventId++}`,
     type: "clipboard",
     source: "clipboard",
     createdAt: Date.now(),
     payload: {
-      text,
-      sourceApp: "test-app",
-      copiedAt: Date.now(),
+      copiedAt,
     },
   };
 }
@@ -242,13 +240,12 @@ describe("connectProviderToEventBus", () => {
       expect(bus.getState().clipboard).toBeUndefined();
 
       // Act
-      handle.emit([makeClipboardEvent("hello world")]);
+      handle.emit([makeClipboardEvent(1)]);
 
       // Assert
       const state = bus.getState();
       expect(state.clipboard).toBeDefined();
-      expect(state.clipboard?.text).toBe("hello world");
-      expect(state.clipboard?.sourceApp).toBe("test-app");
+      expect(state.clipboard).toEqual({ copiedAt: 1 });
 
       connection.disconnect();
     });
@@ -260,14 +257,14 @@ describe("connectProviderToEventBus", () => {
       const connection = connectProviderToEventBus(provider, bus);
 
       // Act
-      handle.emit([makeClipboardEvent("first")]);
-      handle.emit([makeClipboardEvent("second")]);
-      handle.emit([makeClipboardEvent("third")]);
+      handle.emit([makeClipboardEvent(1)]);
+      handle.emit([makeClipboardEvent(2)]);
+      handle.emit([makeClipboardEvent(3)]);
 
       // Assert
       const state = bus.getState();
       // The latest clipboard payload wins (createHubEventBus replaces by id)
-      expect(state.clipboard?.text).toBe("third");
+      expect(state.clipboard?.copiedAt).toBe(3);
       // All three events should still be present in the events array
       expect(state.events).toHaveLength(3);
 

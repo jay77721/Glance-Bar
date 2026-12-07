@@ -76,6 +76,29 @@ function makeRecord(id, name, kind, lifecycle, health, order) {
 }
 
 describe("SettingsPanel i18n reactivity", () => {
+  it("shows unavailable stacking controls without changing the saved preferences", async () => {
+    await act(() => i18n.changeLanguage("en"));
+    render(
+      <SettingsPanel
+        preferences={BASE_PREFERENCES}
+        windowPolicy={{ alwaysFloat: false, avoidFullscreen: false }}
+        activeStatusKind="resident"
+        autostartEnabled={false}
+        providerRecords={[]}
+        {...NOOP_HANDLERS}
+      />,
+    );
+    for (const name of ["Always Float", "Avoid Fullscreen"]) {
+      const control = screen.getByRole("switch", { name }) as HTMLButtonElement;
+      expect(control.disabled).toBe(true);
+      expect(control.getAttribute("aria-checked")).toBe("false");
+    }
+    expect(screen.getAllByText("Unavailable in this desktop session.")).toHaveLength(2);
+    expect(
+      (screen.getByRole("switch", { name: "Lock Position" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
   it("renders translated section labels on mount in current language", async () => {
     await changeLanguage("en");
     render(
@@ -144,6 +167,30 @@ describe("SettingsPanel i18n reactivity", () => {
     );
     expect(screen.getAllByText("常驻态").length).toBeGreaterThan(0);
     expect(screen.getAllByText("媒体").length).toBeGreaterThan(0);
+  });
+
+  it("marks the language actually displayed for regional and fallback locales", async () => {
+    await changeLanguage("en-GB");
+    render(
+      <SettingsPanel
+        preferences={BASE_PREFERENCES}
+        activeStatusKind={null}
+        autostartEnabled={false}
+        providerRecords={[]}
+        {...NOOP_HANDLERS}
+      />,
+    );
+
+    const english = screen.getByRole("button", { name: "English" });
+    const chinese = screen.getByRole("button", { name: "简体中文" });
+    expect(english).toHaveAttribute("aria-pressed", "true");
+    expect(chinese).toHaveAttribute("aria-pressed", "false");
+    expect(english.closest(".win11-setting-row")).toHaveTextContent(i18n.t("common.enabled"));
+
+    await changeLanguage("fr-FR");
+    expect(english).toHaveAttribute("aria-pressed", "false");
+    expect(chinese).toHaveAttribute("aria-pressed", "true");
+    expect(chinese.closest(".win11-setting-row")).toHaveTextContent(i18n.t("common.enabled"));
   });
 
   it("routes language row clicks through onSelectLanguage with the chosen language", async () => {

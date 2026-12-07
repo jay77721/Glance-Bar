@@ -213,17 +213,18 @@ describe("useDesktopStatusRuntime", () => {
 
   it("retains only sanitized diagnostic observations after display events expire", async () => {
     let bus!: HubEventBus;
+    const legacyNotice = {
+      text: "private clipboard value",
+      sourceApp: "Private App",
+      copiedAt: Date.now(),
+    };
     const event: HubEvent = {
       id: "clipboard-observation",
       type: "clipboard",
       source: "clipboard",
       createdAt: Date.now(),
       expiresAt: Date.now() + 100,
-      payload: {
-        text: "private clipboard value",
-        sourceApp: "Private App",
-        copiedAt: Date.now(),
-      },
+      payload: legacyNotice,
       metadata: { code: "provider-failed", checkedAt: Date.now() },
     };
     const dependencies: DesktopRuntimeDependencies = {
@@ -253,13 +254,14 @@ describe("useDesktopStatusRuntime", () => {
     expect(JSON.stringify(result.current.diagnosticEvents)).not.toContain("private clipboard");
 
     act(() => {
-      bus.clearExpiredEvents(Date.now() + 101);
+      vi.advanceTimersByTime(100);
     });
 
     expect(result.current.diagnosticEvents).toHaveLength(1);
+    expect(bus.getState(event.createdAt).events).toHaveLength(0);
     expect(result.current.diagnosticEvents[0]?.metadata).toEqual({
       code: "provider-failed",
-      checkedAt: Date.now(),
+      checkedAt: event.createdAt,
     });
   });
 
@@ -362,7 +364,7 @@ describe("useDesktopStatusRuntime", () => {
     );
 
     act(() => {
-      bus.clearExpiredEvents(Date.now() + 101);
+      vi.advanceTimersByTime(100);
     });
 
     expect(result.current.resolvedState.sourceStatus?.quality).toBe("fallback");

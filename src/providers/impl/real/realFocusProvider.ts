@@ -22,7 +22,12 @@ function focusPayloadToEvent(payload: FocusAssistState): HubEvent {
     source: "focus",
     origin: "system",
     createdAt,
-    expiresAt: payload.active ? undefined : createdAt + FOCUS_COMPLETION_DISPLAY_WINDOW_MS,
+    expiresAt:
+      payload.code !== "available"
+        ? createdAt
+        : payload.active
+          ? undefined
+          : createdAt + FOCUS_COMPLETION_DISPLAY_WINDOW_MS,
     payload: {
       active: payload.active,
       profile: payload.profile,
@@ -41,8 +46,6 @@ function focusPayloadToEvent(payload: FocusAssistState): HubEvent {
 export function createRealFocusProvider(): HubProvider {
   let unlisten: (() => void) | undefined;
   let listenerGeneration = 0;
-  let lastPublishedCheckedAt: number | undefined;
-  let lastPublishedActive = false;
 
   const metadata: HubProviderMetadata = {
     id: PROVIDER_ID,
@@ -52,53 +55,27 @@ export function createRealFocusProvider(): HubProvider {
     mock: false,
   };
 
-  const capabilities: HubProviderCapability[] = [
-    { id: "focus", kind: "focus", origin: "real", support: getFocusAssistMonitorSupport() },
-  ];
-  const support = capabilities[0]?.support ?? "unsupported";
+  const capability: HubProviderCapability = {
+    id: "focus",
+    kind: "focus",
+    origin: "real",
+    support: getFocusAssistMonitorSupport(),
+  };
 
   return createProviderShell({
     metadata,
-    capabilities,
+    capabilities: [capability],
 
     start(handle) {
-      if (support !== "available") {
-        return;
-      }
+      capability.support = getFocusAssistMonitorSupport();
+      if (capability.support === "unsupported") return;
 
       const generation = ++listenerGeneration;
-      lastPublishedCheckedAt = undefined;
-      lastPublishedActive = false;
+      let lastPublishedCheckedAt: number | undefined;
+      let lastSession: "active" | "ended" | undefined;
 
       const publishObservation = (state: FocusAssistState, source: "initial" | "event") => {
-        if (generation !== listenerGeneration) {
-          return;
-        }
-        if (state.code !== "available") {
-          // Capability support can be present while a particular registry
-          // read fails. Surface that distinction through provider health and
-          // keep the UI from presenting an invented active/completion card.
-          handle.markDegraded();
-          if (lastPublishedCheckedAt === undefined || state.checkedAt > lastPublishedCheckedAt) {
-            lastPublishedCheckedAt = state.checkedAt;
-          }
-          return;
-        }
-        // An inactive initial snapshot only says that no session is running;
-        // it is not a completion event. Completion is meaningful after this
-        // provider has observed an active session in the current lifecycle.
-        if (source === "initial" && !state.active) {
-          return;
-        }
-        if (source === "event" && !state.active && !lastPublishedActive) {
-          // Keep the freshness watermark even when there was no active
-          // session to complete. This prevents a delayed initial active
-          // snapshot from resurrecting an already-ended session.
-          if (lastPublishedCheckedAt === undefined || state.checkedAt > lastPublishedCheckedAt) {
-            lastPublishedCheckedAt = state.checkedAt;
-          }
-          return;
-        }
+        if (generation !== listenerGeneration) return;
         if (
           lastPublishedCheckedAt !== undefined &&
           (source === "initial"
@@ -108,40 +85,54 @@ export function createRealFocusProvider(): HubProvider {
           return;
         }
         lastPublishedCheckedAt = state.checkedAt;
-        lastPublishedActive = state.active;
+
+        if (state.code !== "available") {
+          if (state.code === "unsupported") {
+            capability.support = "unsupported";
+            if (unlisten) handle.markHealthy();
+          } else {
+            handle.markDegraded();
+          }
+          if (lastSession !== undefined) {
+            lastSession = undefined;
+            handle.emit([focusPayloadToEvent(state)]);
+          }
+          return;
+        }
+
+        capability.support = "available";
+        if (unlisten) handle.markHealthy();
+        // A quiet-mode completion requires an active session observed in
+        // this lifecycle. Idle capability discovery is silent.
+        if (!state.active && lastSession !== "active") return;
+        lastSession = state.active ? "active" : "ended";
         handle.emit([focusPayloadToEvent(state)]);
       };
 
-      getFocusAssistState()
-        .then((state) => {
-          if (state) {
-            publishObservation(state, "initial");
-          }
-        })
-        .catch(() => {
-          handle.markDegraded();
-        });
-
-      onFocusAssistChanged((state) => {
-        publishObservation(state, "event");
-      })
-        .then((unlistenFn) => {
+      async function subscribeAndRead() {
+        try {
+          const off = await onFocusAssistChanged((state) => publishObservation(state, "event"));
           if (generation !== listenerGeneration) {
-            unlistenFn();
+            off();
             return;
           }
-          unlisten = unlistenFn;
-        })
-        .catch(() => {
-          if (generation === listenerGeneration) {
-            handle.markDegraded();
-          }
-        });
+          unlisten = off;
+        } catch {
+          if (generation !== listenerGeneration) return;
+          handle.markDegraded();
+        }
+
+        const state = await getFocusAssistState();
+        if (generation !== listenerGeneration) return;
+        if (state) publishObservation(state, "initial");
+        else handle.markDegraded();
+      }
+
+      void subscribeAndRead();
     },
 
     stop() {
       listenerGeneration += 1;
-      lastPublishedActive = false;
       unlisten?.();
       unlisten = undefined;
     },

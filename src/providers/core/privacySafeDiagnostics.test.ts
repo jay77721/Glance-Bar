@@ -178,6 +178,11 @@ describe("buildPrivacySafeDiagnostics", () => {
   });
 
   it("strips payloads and arbitrary metadata before retaining diagnostic history", () => {
+    const legacyNotice = {
+      text: "private clipboard value",
+      sourceApp: "Private App",
+      copiedAt: 2_000,
+    };
     const projected = projectPrivacySafeDiagnosticEvents(
       [
         {
@@ -185,11 +190,7 @@ describe("buildPrivacySafeDiagnostics", () => {
           type: "clipboard",
           source: "clipboard",
           createdAt: 2_000,
-          payload: {
-            text: "private clipboard value",
-            sourceApp: "Private App",
-            copiedAt: 2_000,
-          },
+          payload: legacyNotice,
           metadata: {
             code: "provider-failed",
             checkedAt: 2_000,

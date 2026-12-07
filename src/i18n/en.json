@@ -1,10 +1,11 @@
 {
   "common": {
+    "noActivity": "No current activity",
     "enabled": "Enabled",
     "disabled": "Disabled"
   },
   "shell": {
-    "ariaLabel": "Cober Windows Status Center"
+    "ariaLabel": "Glance Bar status center"
   },
   "template": {
     "resident": {
@@ -32,7 +33,7 @@
     },
     "clipboard": {
       "label": "Clipboard",
-      "description": "Shows recently copied content and source.",
+      "description": "Shows a brief notice when text is copied.",
       "eyebrow": "Clipboard"
     },
     "focus": {
@@ -82,10 +83,7 @@
       "detail": "KB5039302"
     },
     "clipboard": {
-      "title": "Copied Content",
-      "subtitle": "Clipboard Update",
-      "detail": "From browser",
-      "copiedText": "https://github.com/jay77721/Cober-Windows-Bar"
+      "title": "No recent copy"
     },
     "focus": {
       "title": "Focus Mode",
@@ -107,6 +105,7 @@
     }
   },
   "settings": {
+    "windowPolicyUnavailable": "Unavailable in this desktop session.",
     "panel": {
       "ariaLabel": "Status Center Settings",
       "title": "Status Center Settings",
@@ -139,8 +138,9 @@
         "inactiveLabel": "Free to drag"
       },
       "autostart": {
-        "title": "Start with Windows",
-        "description": "Automatically launch the status center on system startup."
+        "title": "Start at login",
+        "description": "Open Glance Bar when you sign in.",
+        "writeFailed": "Couldn’t change Start at login. Try again."
       }
     },
     "actions": {
@@ -149,7 +149,7 @@
       "openNativeSettings": "Open Native Settings",
       "recallStatusCenter": "Recall Status Center",
       "quickPanelTitle": "Quick Controls",
-      "quickPanelDescription": "Quickly adjust current window behavior like the Windows 11 status center."
+      "quickPanelDescription": "Adjust how the status bar window behaves."
     },
     "language": {
       "title": "Language",
@@ -198,8 +198,7 @@
     "focusSessionEnded": "Focus session ended",
     "focusSessionEndedDetail": "The session is no longer active",
     "doNotDisturb": "Do not disturb",
-    "profileModeEnabled": "{{profile}} mode enabled",
-    "focusAssistEnabled": "Focus Assist enabled"
+    "profileModeEnabled": "{{profile}} mode enabled"
   },
   "diagnostics": {
     "live": "Live",
@@ -212,6 +211,8 @@
     "mock": "Mock"
   },
   "media": {
+    "playing": "Playing",
+    "paused": "Paused",
     "progressUnknown": "Media timeline unavailable",
     "previous": "Previous",
     "play": "Play",
@@ -223,12 +224,8 @@
     },
     "controlFailed": "Couldn't control playback"
   },
-  "clipboard": {
-    "openInBrowser": "Open in browser",
-    "openFailed": "Couldn't open in browser"
-  },
   "notFound": {
-    "title": "Cober page not found",
+    "title": "Page not found",
     "openDesktop": "Open /desktop"
   },
   "focus": {
@@ -240,7 +237,26 @@
     "resume": "Resume download",
     "cancel": "Cancel download",
     "controlFailed": "Download control failed",
-    "progressUnknown": "Download progress unavailable"
+    "progressUnknown": "Download progress unavailable",
+    "observation": {
+      "active": {
+        "title_one": "Downloading",
+        "title_other": "{{count}} downloads",
+        "detail": "In progress"
+      },
+      "completed": {
+        "title": "Download complete",
+        "detail": "Saved to Downloads"
+      },
+      "ended_unknown": {
+        "title": "Download ended",
+        "detail": "Outcome could not be confirmed"
+      },
+      "error": {
+        "title": "Download unavailable",
+        "detail": "Download activity could not be read"
+      }
+    }
   },
   "update": {
     "installNow": "Install now",

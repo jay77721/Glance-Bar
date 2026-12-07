@@ -53,11 +53,12 @@ export function ResidentStatusTemplate({ state }: ResidentStatusTemplateProps) {
 
   return (
     <>
-      <div className="product-status-icon product-status-icon-resident" aria-hidden="true">
-        <Cpu size={20} strokeWidth={2.2} />
+      <div className="product-status-icon product-status-icon-resident">
+        <Cpu size={20} strokeWidth={2.2} aria-hidden="true" />
         <span
           className={`product-status-source-health ${sourceQualityClassName(state.sourceStatus?.quality)}`}
-          aria-label={`${sourceLabel}`}
+          role="img"
+          aria-label={sourceLabel}
           title={sourceLabel}
         >
           <span />

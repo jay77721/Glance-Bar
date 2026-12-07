@@ -21,7 +21,7 @@ import {
   Terminal,
   type LucideIcon,
 } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -35,14 +35,17 @@ import {
   getDesktopStatusSettingsCopy,
 } from "@/entities/status/config";
 import type { ProviderRegistryRecord } from "@/providers";
+import type { WindowPolicySupport } from "@/runtime/tauri/desktopProductRuntime";
 
 import { PrivacySafeDiagnosticsPanel } from "./PrivacySafeDiagnosticsPanel";
 import { ProviderStatusPanel } from "./ProviderStatusPanel";
 
 export type SettingsPanelProps = {
   preferences: DesktopStatusPreferences;
+  windowPolicy?: WindowPolicySupport;
   activeStatusKind: DesktopStatusKind | null;
   autostartEnabled: boolean;
+  autostartWriteFailed?: boolean;
   providerRecords: ProviderRegistryRecord[];
   diagnosticEvents?: HubEvent[];
   onToggleAlwaysFloat: () => void;
@@ -72,10 +75,12 @@ const TEMPLATE_ICON_MAP: Record<DesktopStatusKind, LucideIcon> = {
 /* ─── Win11-style pill toggle switch ─── */
 function Win11Toggle({
   checked,
+  disabled = false,
   onChange,
   label,
 }: {
   checked: boolean;
+  disabled?: boolean;
   onChange: () => void;
   label: string;
 }) {
@@ -83,9 +88,10 @@ function Win11Toggle({
     <button
       type="button"
       role="switch"
-      aria-checked={checked}
+      disabled={disabled}
+      aria-checked={checked && !disabled}
       aria-label={label}
-      className={`win11-toggle${checked ? "is-on" : ""}`}
+      className={`win11-toggle ${checked && !disabled ? "is-on" : ""}`}
       onClick={onChange}
     >
       <span className="win11-toggle-thumb" />
@@ -97,8 +103,10 @@ function Win11Toggle({
 /* eslint-disable react-hooks/exhaustive-deps -- i18n singleton refs are stable */
 export function SettingsPanel({
   preferences,
+  windowPolicy,
   activeStatusKind,
   autostartEnabled,
+  autostartWriteFailed,
   providerRecords,
   diagnosticEvents,
   onToggleAlwaysFloat,
@@ -114,11 +122,17 @@ export function SettingsPanel({
   onClose,
 }: SettingsPanelProps) {
   const { t, i18n: i18nInstance } = useTranslation();
+  const displayedLanguage = i18nInstance.resolvedLanguage;
   const settingsCopy = useMemo(() => getDesktopStatusSettingsCopy(), [i18nInstance.language, t]);
   const templateDescriptors = useMemo(
     () => getDesktopStatusTemplateDescriptors(),
     [i18nInstance.language, t],
   );
+
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    closeButton.current?.focus({ preventScroll: true });
+  }, []);
 
   return (
     <aside className="win11-settings-panel" role="dialog" aria-label={settingsCopy.panel.ariaLabel}>
@@ -130,6 +144,7 @@ export function SettingsPanel({
         </div>
         <button
           type="button"
+          ref={closeButton}
           className="win11-settings-close"
           onClick={onClose}
           aria-label={settingsCopy.panel.closeLabel}
@@ -147,9 +162,14 @@ export function SettingsPanel({
             <SettingRow
               icon={Monitor}
               title={settingsCopy.toggles.alwaysFloat.title}
-              description={settingsCopy.toggles.alwaysFloat.description}
+              description={
+                windowPolicy?.alwaysFloat === false
+                  ? t("settings.windowPolicyUnavailable")
+                  : settingsCopy.toggles.alwaysFloat.description
+              }
             >
               <Win11Toggle
+                disabled={windowPolicy?.alwaysFloat === false}
                 checked={preferences.alwaysFloat}
                 onChange={onToggleAlwaysFloat}
                 label={settingsCopy.toggles.alwaysFloat.title}
@@ -159,9 +179,14 @@ export function SettingsPanel({
             <SettingRow
               icon={Maximize}
               title={settingsCopy.toggles.avoidFullscreen.title}
-              description={settingsCopy.toggles.avoidFullscreen.description}
+              description={
+                windowPolicy?.avoidFullscreen === false
+                  ? t("settings.windowPolicyUnavailable")
+                  : settingsCopy.toggles.avoidFullscreen.description
+              }
             >
               <Win11Toggle
+                disabled={windowPolicy?.avoidFullscreen === false}
                 checked={preferences.avoidFullscreen}
                 onChange={onToggleAvoidFullscreen}
                 label={settingsCopy.toggles.avoidFullscreen.title}
@@ -185,6 +210,7 @@ export function SettingsPanel({
               icon={Power}
               title={t("settings.toggles.autostart.title")}
               description={t("settings.toggles.autostart.description")}
+              feedback={autostartWriteFailed ? t("settings.toggles.autostart.writeFailed") : ""}
               isLast
             >
               <Win11Toggle
@@ -207,7 +233,8 @@ export function SettingsPanel({
                 <button
                   key={descriptor.kind}
                   type="button"
-                  className={`win11-template-card${isActive ? "is-active" : ""}`}
+                  className={`win11-template-card ${isActive ? "is-active" : ""}`}
+                  aria-pressed={isActive}
                   onClick={() => onKindSelect(descriptor.kind)}
                 >
                   <span className="win11-template-icon-tile">
@@ -233,10 +260,10 @@ export function SettingsPanel({
               icon={Globe}
               title={t("settings.language.zh-CN")}
               description={
-                i18nInstance.language === "zh-CN" ? t("common.enabled") : t("common.disabled")
+                displayedLanguage === "zh-CN" ? t("common.enabled") : t("common.disabled")
               }
             >
-              {i18nInstance.language === "zh-CN" ? (
+              {displayedLanguage === "zh-CN" ? (
                 <span className="win11-check-badge">
                   <Check size={12} strokeWidth={2.5} />
                 </span>
@@ -247,19 +274,19 @@ export function SettingsPanel({
                 type="button"
                 className="win11-row-overlay"
                 onClick={() => onSelectLanguage("zh-CN")}
+                lang="zh-CN"
                 aria-label={t("settings.language.zh-CN")}
+                aria-pressed={displayedLanguage === "zh-CN"}
               />
             </SettingRow>
 
             <SettingRow
               icon={Globe}
               title={t("settings.language.en")}
-              description={
-                i18nInstance.language === "en" ? t("common.enabled") : t("common.disabled")
-              }
+              description={displayedLanguage === "en" ? t("common.enabled") : t("common.disabled")}
               isLast
             >
-              {i18nInstance.language === "en" ? (
+              {displayedLanguage === "en" ? (
                 <span className="win11-check-badge">
                   <Check size={12} strokeWidth={2.5} />
                 </span>
@@ -270,7 +297,9 @@ export function SettingsPanel({
                 type="button"
                 className="win11-row-overlay"
                 onClick={() => onSelectLanguage("en")}
+                lang="en"
                 aria-label={t("settings.language.en")}
+                aria-pressed={displayedLanguage === "en"}
               />
             </SettingRow>
           </div>
@@ -321,23 +350,30 @@ function SettingRow({
   icon: Icon,
   title,
   description,
+  feedback,
   children,
   isLast = false,
 }: {
   icon: LucideIcon;
   title: string;
   description: string;
+  feedback?: string;
   children: React.ReactNode;
   isLast?: boolean;
 }) {
   return (
-    <div className={`win11-setting-row${isLast ? "is-last" : ""}`}>
+    <div className={`win11-setting-row ${isLast ? "is-last" : ""}`}>
       <span className="win11-setting-icon">
         <Icon size={15} strokeWidth={1.8} />
       </span>
       <div className="win11-setting-content">
         <span className="win11-setting-title">{title}</span>
         <span className="win11-setting-desc">{description}</span>
+        {feedback !== undefined && (
+          <span role="status" className="win11-setting-feedback">
+            {feedback}
+          </span>
+        )}
       </div>
       <div className="win11-setting-action">{children}</div>
     </div>
